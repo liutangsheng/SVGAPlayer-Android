@@ -93,13 +93,13 @@ object SVGACache {
 
     fun buildCacheKey(str: String): String {
         val messageDigest = MessageDigest.getInstance("MD5")
-        messageDigest.update(str.toByteArray(charset("UTF-8")))
+        messageDigest.update(str.toByteArray(Charsets.UTF_8))
         val digest = messageDigest.digest()
-        var sb = ""
+        val sb = StringBuilder(digest.size * 2)
         for (b in digest) {
-            sb += String.format("%02x", b)
+            sb.append(String.format("%02x", b))
         }
-        return sb
+        return sb.toString()
     }
 
     fun buildCacheKey(url: URL): String = buildCacheKey(url.toString())

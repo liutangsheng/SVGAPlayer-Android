@@ -7,12 +7,12 @@ import android.content.Context
 import android.os.Build
 import android.util.AttributeSet
 import android.view.MotionEvent
-import android.view.View
 import android.view.animation.LinearInterpolator
 import android.widget.ImageView
 import com.opensource.svgaplayer.utils.SVGARange
 import com.opensource.svgaplayer.utils.log.LogUtils
 import java.lang.ref.WeakReference
+import java.net.MalformedURLException
 import java.net.URL
 
 /**
@@ -24,7 +24,9 @@ open class SVGAImageView @JvmOverloads constructor(
         defStyleAttr: Int = 0
 ) : ImageView(context, attrs, defStyleAttr) {
 
-    private val TAG = "SVGAImageView"
+    companion object {
+        private const val TAG = "SVGAImageView"
+    }
 
     enum class FillMode {
         Backward,
@@ -57,43 +59,40 @@ open class SVGAImageView @JvmOverloads constructor(
     private var mEndFrame = 0
 
     init {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.JELLY_BEAN_MR2) {
-            this.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
-        }
         attrs?.let { loadAttrs(it) }
     }
 
+    @Suppress("DEPRECATION")
     private fun loadAttrs(attrs: AttributeSet) {
         val typedArray = context.theme.obtainStyledAttributes(attrs, R.styleable.SVGAImageView, 0, 0)
-        loops = typedArray.getInt(R.styleable.SVGAImageView_loopCount, 0)
-        clearsAfterStop = typedArray.getBoolean(R.styleable.SVGAImageView_clearsAfterStop, false)
-        clearsAfterDetached = typedArray.getBoolean(R.styleable.SVGAImageView_clearsAfterDetached, false)
-        mAntiAlias = typedArray.getBoolean(R.styleable.SVGAImageView_antiAlias, true)
-        mAutoPlay = typedArray.getBoolean(R.styleable.SVGAImageView_autoPlay, true)
-        typedArray.getString(R.styleable.SVGAImageView_fillMode)?.let {
-            when (it) {
-                "0" -> {
-                    fillMode = FillMode.Backward
-                }
-                "1" -> {
-                    fillMode = FillMode.Forward
-                }
-                "2" -> {
-                    fillMode = FillMode.Clear
-                }
+        try {
+            loops = typedArray.getInt(R.styleable.SVGAImageView_loopCount, 0)
+            clearsAfterStop = typedArray.getBoolean(R.styleable.SVGAImageView_clearsAfterStop, false)
+            clearsAfterDetached = typedArray.getBoolean(R.styleable.SVGAImageView_clearsAfterDetached, false)
+            mAntiAlias = typedArray.getBoolean(R.styleable.SVGAImageView_antiAlias, true)
+            mAutoPlay = typedArray.getBoolean(R.styleable.SVGAImageView_autoPlay, true)
+            when (typedArray.getString(R.styleable.SVGAImageView_fillMode)) {
+                "0" -> fillMode = FillMode.Backward
+                "1" -> fillMode = FillMode.Forward
+                "2" -> fillMode = FillMode.Clear
             }
+            typedArray.getString(R.styleable.SVGAImageView_source)?.let {
+                parserSource(it)
+            }
+        } finally {
+            typedArray.recycle()
         }
-        typedArray.getString(R.styleable.SVGAImageView_source)?.let {
-            parserSource(it)
-        }
-        typedArray.recycle()
     }
 
     private fun parserSource(source: String) {
-        val refImgView = WeakReference<SVGAImageView>(this)
+        val refImgView = WeakReference(this)
         val parser = SVGAParser(context)
         if (source.startsWith("http://") || source.startsWith("https://")) {
-            parser.decodeFromURL(URL(source), createParseCompletion(refImgView))
+            try {
+                parser.decodeFromURL(URL(source), createParseCompletion(refImgView))
+            } catch (e: MalformedURLException) {
+                LogUtils.error(TAG, "Malformed URL: $source", e)
+            }
         } else {
             parser.decodeFromAssets(source, createParseCompletion(refImgView))
         }
@@ -132,14 +131,23 @@ open class SVGAImageView @JvmOverloads constructor(
     private fun play(range: SVGARange?, reverse: Boolean) {
         LogUtils.info(TAG, "================ start animation ================")
         val drawable = getSVGADrawable() ?: return
-        setupDrawable()
-        mStartFrame = Math.max(0, range?.location ?: 0)
         val videoItem = drawable.videoItem
-        mEndFrame = Math.min(videoItem.frames - 1, ((range?.location ?: 0) + (range?.length ?: Int.MAX_VALUE) - 1))
+        if (videoItem.frames <= 0) {
+            return
+        }
+        setupDrawable()
+        mStartFrame = maxOf(0, range?.location ?: 0)
+        val rangeEnd = (range?.location ?: 0).toLong() + (range?.length ?: Int.MAX_VALUE) - 1L
+        mEndFrame = minOf(videoItem.frames - 1L, rangeEnd).toInt()
+        if (mEndFrame < mStartFrame) {
+            return
+        }
+        val fps = videoItem.FPS.coerceAtLeast(1)
+        val scale = generateScale().let { if (it <= 0.0) 1.0 else it }
         val animator = ValueAnimator.ofInt(mStartFrame, mEndFrame)
         animator.interpolator = LinearInterpolator()
-        animator.duration = ((mEndFrame - mStartFrame + 1) * (1000 / videoItem.FPS) / generateScale()).toLong()
-        animator.repeatCount = if (loops <= 0) 99999 else loops - 1
+        animator.duration = ((mEndFrame - mStartFrame + 1) * 1000.0 / fps / scale).toLong().coerceAtLeast(0L)
+        animator.repeatCount = if (loops <= 0) ValueAnimator.INFINITE else loops - 1
         animator.addUpdateListener(mAnimatorUpdateListener)
         animator.addListener(mAnimatorListener)
         if (reverse) {
@@ -160,36 +168,40 @@ open class SVGAImageView @JvmOverloads constructor(
         return drawable as? SVGADrawable
     }
 
-    @Suppress("UNNECESSARY_SAFE_CALL")
     private fun generateScale(): Double {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val scale = ValueAnimator.getDurationScale().toDouble()
+            return if (scale == 0.0) 1.0 else scale
+        }
         var scale = 1.0
         try {
-            val animatorClass = Class.forName("android.animation.ValueAnimator") ?: return scale
-            val getMethod = animatorClass.getDeclaredMethod("getDurationScale") ?: return scale
+            val animatorClass = Class.forName("android.animation.ValueAnimator")
+            val getMethod = animatorClass.getDeclaredMethod("getDurationScale")
             scale = (getMethod.invoke(animatorClass) as Float).toDouble()
             if (scale == 0.0) {
-                val setMethod = animatorClass.getDeclaredMethod("setDurationScale",Float::class.java) ?: return scale
+                val setMethod = animatorClass.getDeclaredMethod("setDurationScale", Float::class.java)
                 setMethod.isAccessible = true
-                setMethod.invoke(animatorClass,1.0f)
+                setMethod.invoke(animatorClass, 1.0f)
                 scale = 1.0
                 LogUtils.info(TAG,
                         "The animation duration scale has been reset to" +
                                 " 1.0x, because you closed it on developer options.")
             }
-        } catch (ignore: Exception) {
-            ignore.printStackTrace()
+        } catch (_: Exception) {
         }
         return scale
     }
 
     private fun onAnimatorUpdate(animator: ValueAnimator?) {
         val drawable = getSVGADrawable() ?: return
-        drawable.currentFrame = animator?.animatedValue as Int
-        val percentage = (drawable.currentFrame + 1).toDouble() / drawable.videoItem.frames.toDouble()
-        callback?.onStep(drawable.currentFrame, percentage)
+        val frame = animator?.animatedValue as? Int ?: return
+        drawable.currentFrame = frame
+        val totalFrames = drawable.videoItem.frames.coerceAtLeast(1)
+        val percentage = (frame + 1).toDouble() / totalFrames.toDouble()
+        callback?.onStep(frame, percentage)
     }
 
-    private fun onAnimationEnd(animation: Animator?) {
+    private fun handleAnimationEnd() {
         isAnimating = false
         stopAnimation()
         val drawable = getSVGADrawable()
@@ -221,14 +233,18 @@ open class SVGAImageView @JvmOverloads constructor(
         callback?.onPause()
     }
 
+    @Suppress("DEPRECATION")
     fun stopAnimation() {
         stopAnimation(clear = clearsAfterStop)
     }
 
     fun stopAnimation(clear: Boolean) {
-        mAnimator?.cancel()
-        mAnimator?.removeAllListeners()
-        mAnimator?.removeAllUpdateListeners()
+        mAnimator?.let {
+            it.cancel()
+            it.removeAllListeners()
+            it.removeAllUpdateListeners()
+        }
+        mAnimator = null
         getSVGADrawable()?.stop()
         getSVGADrawable()?.cleared = clear
     }
@@ -254,7 +270,8 @@ open class SVGAImageView @JvmOverloads constructor(
         if (andPlay) {
             startAnimation()
             mAnimator?.let {
-                it.currentPlayTime = (Math.max(0.0f, Math.min(1.0f, (frame.toFloat() / drawable.videoItem.frames.toFloat()))) * it.duration).toLong()
+                val totalFrames = drawable.videoItem.frames.coerceAtLeast(1)
+                it.currentPlayTime = ((frame.toFloat() / totalFrames.toFloat()).coerceIn(0.0f, 1.0f) * it.duration).toLong()
             }
         }
     }
@@ -268,7 +285,7 @@ open class SVGAImageView @JvmOverloads constructor(
         stepToFrame(frame, andPlay)
     }
 
-    fun setOnAnimKeyClickListener(clickListener : SVGAClickAreaListener){
+    fun setOnAnimKeyClickListener(clickListener: SVGAClickAreaListener) {
         mItemClickAreaListener = clickListener
     }
 
@@ -299,30 +316,30 @@ open class SVGAImageView @JvmOverloads constructor(
     }
 
     private class AnimatorListener(view: SVGAImageView) : Animator.AnimatorListener {
-        private val weakReference = WeakReference<SVGAImageView>(view)
+        private val weakReference = WeakReference(view)
 
-        override fun onAnimationRepeat(animation: Animator?) {
+        override fun onAnimationRepeat(animation: Animator) {
             weakReference.get()?.callback?.onRepeat()
         }
 
-        override fun onAnimationEnd(animation: Animator?) {
-            weakReference.get()?.onAnimationEnd(animation)
+        override fun onAnimationEnd(animation: Animator) {
+            weakReference.get()?.handleAnimationEnd()
         }
 
-        override fun onAnimationCancel(animation: Animator?) {
+        override fun onAnimationCancel(animation: Animator) {
             weakReference.get()?.isAnimating = false
         }
 
-        override fun onAnimationStart(animation: Animator?) {
+        override fun onAnimationStart(animation: Animator) {
             weakReference.get()?.isAnimating = true
         }
     } // end of AnimatorListener
 
 
     private class AnimatorUpdateListener(view: SVGAImageView) : ValueAnimator.AnimatorUpdateListener {
-        private val weakReference = WeakReference<SVGAImageView>(view)
+        private val weakReference = WeakReference(view)
 
-        override fun onAnimationUpdate(animation: ValueAnimator?) {
+        override fun onAnimationUpdate(animation: ValueAnimator) {
             weakReference.get()?.onAnimatorUpdate(animation)
         }
     } // end of AnimatorUpdateListener

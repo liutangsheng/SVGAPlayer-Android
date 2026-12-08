@@ -19,7 +19,7 @@ import java.util.zip.ZipInputStream
 /**
  * Created by PonyCui 16/6/18.
  */
-private var fileLock: Int = 0
+private val fileLock = Any()
 private var isUnzipping = false
 
 class SVGAParser(context: Context?) {
@@ -107,6 +107,7 @@ class SVGAParser(context: Context?) {
     companion object {
         private const val TAG = "SVGAParser"
 
+        private val mainHandler = Handler(Looper.getMainLooper())
         private val threadNum = AtomicInteger(0)
         private var mShareParser = SVGAParser(null)
 
@@ -173,7 +174,7 @@ class SVGAParser(context: Context?) {
         }
         val urlPath = url.toString()
         LogUtils.info(TAG, "================ decode from url: $urlPath ================")
-        val cacheKey = SVGACache.buildCacheKey(url);
+        val cacheKey = SVGACache.buildCacheKey(url)
         return if (SVGACache.isCached(cacheKey)) {
             LogUtils.info(TAG, "this url cached")
             threadPoolExecutor.execute {
@@ -183,24 +184,24 @@ class SVGAParser(context: Context?) {
                     this.decodeFromSVGAFileCacheKey(cacheKey, callback, playCallback, alias = urlPath)
                 }
             }
-            return null
+            null
         } else {
             LogUtils.info(TAG, "no cached, prepare to download")
-            fileDownloader.resume(url, {
+            fileDownloader.resume(url, { inputStream ->
                 this.decodeFromInputStream(
-                    it,
+                    inputStream,
                     cacheKey,
                     callback,
                     false,
                     playCallback,
                     alias = urlPath
                 )
-            }, {
+            }, { error ->
                 LogUtils.error(
                     TAG,
                     "================ svga file: $url download fail ================"
                 )
-                this.invokeErrorCallback(it, callback, alias = urlPath)
+                this.invokeErrorCallback(error, callback, alias = urlPath)
             })
         }
     }
@@ -296,7 +297,9 @@ class SVGAParser(context: Context?) {
                                 SVGACache.buildSvgaFile(cacheKey).let { cacheFile ->
                                     try {
                                         cacheFile.takeIf { !it.exists() }?.createNewFile()
-                                        FileOutputStream(cacheFile).write(bytes)
+                                        FileOutputStream(cacheFile).use { fos ->
+                                            fos.write(bytes)
+                                        }
                                     } catch (e: Exception) {
                                         LogUtils.error(TAG, "create cache file fail.", e)
                                         cacheFile.delete()
@@ -375,7 +378,7 @@ class SVGAParser(context: Context?) {
             callback: ParseCompletion?,
             alias: String?
     ) {
-        Handler(Looper.getMainLooper()).post {
+        mainHandler.post {
             LogUtils.info(TAG, "================ $alias parser complete ================")
             callback?.onComplete(videoItem)
         }
@@ -389,7 +392,7 @@ class SVGAParser(context: Context?) {
         e.printStackTrace()
         LogUtils.error(TAG, "================ $alias parser error ================")
         LogUtils.error(TAG, "$alias parse error", e)
-        Handler(Looper.getMainLooper()).post {
+        mainHandler.post {
             callback?.onError()
         }
     }
@@ -490,19 +493,22 @@ class SVGAParser(context: Context?) {
 
     private fun inflate(byteArray: ByteArray): ByteArray? {
         val inflater = Inflater()
-        inflater.setInput(byteArray, 0, byteArray.size)
-        val inflatedBytes = ByteArray(2048)
-        ByteArrayOutputStream().use { inflatedOutputStream ->
-            while (true) {
-                val count = inflater.inflate(inflatedBytes, 0, 2048)
-                if (count <= 0) {
-                    break
-                } else {
-                    inflatedOutputStream.write(inflatedBytes, 0, count)
+        return try {
+            inflater.setInput(byteArray, 0, byteArray.size)
+            val inflatedBytes = ByteArray(2048)
+            ByteArrayOutputStream().use { inflatedOutputStream ->
+                while (true) {
+                    val count = inflater.inflate(inflatedBytes, 0, 2048)
+                    if (count <= 0) {
+                        break
+                    } else {
+                        inflatedOutputStream.write(inflatedBytes, 0, count)
+                    }
                 }
+                inflatedOutputStream.toByteArray()
             }
+        } finally {
             inflater.end()
-            return inflatedOutputStream.toByteArray()
         }
     }
 
@@ -558,7 +564,9 @@ class SVGAParser(context: Context?) {
     private fun ensureUnzipSafety(outputFile: File, dstDirPath: String) {
         val dstDirCanonicalPath = File(dstDirPath).canonicalPath
         val outputFileCanonicalPath = outputFile.canonicalPath
-        if (!outputFileCanonicalPath.startsWith(dstDirCanonicalPath)) {
+        if (outputFileCanonicalPath != dstDirCanonicalPath &&
+            !outputFileCanonicalPath.startsWith(dstDirCanonicalPath + File.separator)
+        ) {
             throw IOException("Found Zip Path Traversal Vulnerability with $dstDirCanonicalPath")
         }
     }

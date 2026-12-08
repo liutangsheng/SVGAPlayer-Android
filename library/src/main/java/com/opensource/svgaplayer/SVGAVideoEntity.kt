@@ -2,9 +2,7 @@ package com.opensource.svgaplayer
 
 import android.graphics.Bitmap
 import android.media.AudioAttributes
-import android.media.AudioManager
 import android.media.SoundPool
-import android.os.Build
 import com.opensource.svgaplayer.bitmap.SVGABitmapByteArrayDecoder
 import com.opensource.svgaplayer.bitmap.SVGABitmapFileDecoder
 import com.opensource.svgaplayer.entities.SVGAAudioEntity
@@ -122,11 +120,10 @@ class SVGAVideoEntity {
         imgJson.keys().forEach { imgKey ->
             val filePath = generateBitmapFilePath(imgJson[imgKey].toString(), imgKey)
             if (filePath.isEmpty()) {
-                return
+                return@forEach
             }
             val bitmapKey = imgKey.replace(".matte", "")
-            val bitmap = createBitmap(filePath)
-            if (bitmap != null) {
+            createBitmap(filePath)?.let { bitmap ->
                 imageMap[bitmapKey] = bitmap
             }
         }
@@ -150,18 +147,17 @@ class SVGAVideoEntity {
     }
 
     private fun parserImages(obj: MovieEntity) {
-        obj.images?.entries?.forEach { entry ->
-            val byteArray = entry.value.toByteArray()
-            if (byteArray.count() < 4) {
+        obj.images?.entries?.forEach { (key, value) ->
+            val byteArray = value.toByteArray()
+            if (byteArray.size < 4) {
                 return@forEach
             }
-            val fileTag = byteArray.slice(IntRange(0, 3))
-            if (fileTag[0].toInt() == 73 && fileTag[1].toInt() == 68 && fileTag[2].toInt() == 51) {
+            if (byteArray[0].toInt() == 73 && byteArray[1].toInt() == 68 && byteArray[2].toInt() == 51) {
                 return@forEach
             }
-            val filePath = generateBitmapFilePath(entry.value.utf8(), entry.key)
+            val filePath = generateBitmapFilePath(value.utf8(), key)
             createBitmap(byteArray, filePath)?.let { bitmap ->
-                imageMap[entry.key] = bitmap
+                imageMap[key] = bitmap
             }
         }
     }
@@ -198,7 +194,7 @@ class SVGAVideoEntity {
         val audiosFileMap = generateAudioFileMap(entity)
         //repair when audioEntity error can not callback
         //如果audiosFileMap为空 soundPool?.load 不会走 导致 setOnLoadCompleteListener 不会回调 导致外层prepare不回调卡住
-        if (audiosFileMap.size == 0) {
+        if (audiosFileMap.isEmpty()) {
             run(completionBlock)
             return
         }
@@ -246,20 +242,22 @@ class SVGAVideoEntity {
 
     private fun generateAudioFile(audioCache: File, value: ByteArray): File {
         audioCache.createNewFile()
-        FileOutputStream(audioCache).write(value)
+        FileOutputStream(audioCache).use { fos ->
+            fos.write(value)
+        }
         return audioCache
     }
 
     private fun generateAudioFileMap(entity: MovieEntity): HashMap<String, File> {
         val audiosDataMap = generateAudioMap(entity)
         val audiosFileMap = HashMap<String, File>()
-        if (audiosDataMap.count() > 0) {
-            audiosDataMap.forEach {
-                val audioCache = SVGACache.buildAudioFile(it.key)
-                audiosFileMap[it.key] =
+        if (audiosDataMap.isNotEmpty()) {
+            audiosDataMap.forEach { (key, value) ->
+                val audioCache = SVGACache.buildAudioFile(key)
+                audiosFileMap[key] =
                         audioCache.takeIf { file -> file.exists() } ?: generateAudioFile(
                                 audioCache,
-                                it.value
+                                value
                         )
             }
         }
@@ -268,16 +266,14 @@ class SVGAVideoEntity {
 
     private fun generateAudioMap(entity: MovieEntity): HashMap<String, ByteArray> {
         val audiosDataMap = HashMap<String, ByteArray>()
-        entity.images?.entries?.forEach {
-            val imageKey = it.key
-            val byteArray = it.value.toByteArray()
-            if (byteArray.count() < 4) {
+        entity.images?.entries?.forEach { (imageKey, value) ->
+            val byteArray = value.toByteArray()
+            if (byteArray.size < 4) {
                 return@forEach
             }
-            val fileTag = byteArray.slice(IntRange(0, 3))
-            if (fileTag[0].toInt() == 73 && fileTag[1].toInt() == 68 && fileTag[2].toInt() == 51) {
-                audiosDataMap[imageKey] = byteArray
-            }else if(fileTag[0].toInt() == -1 && fileTag[1].toInt() == -5 && fileTag[2].toInt() == -108){
+            if ((byteArray[0].toInt() == 73 && byteArray[1].toInt() == 68 && byteArray[2].toInt() == 51) ||
+                (byteArray[0].toInt() == -1 && byteArray[1].toInt() == -5 && byteArray[2].toInt() == -108)
+            ) {
                 audiosDataMap[imageKey] = byteArray
             }
         }
@@ -314,16 +310,13 @@ class SVGAVideoEntity {
 
     private fun generateSoundPool(entity: MovieEntity): SoundPool? {
         return try {
-            if (Build.VERSION.SDK_INT >= 21) {
-                val attributes = AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .build()
-                SoundPool.Builder().setAudioAttributes(attributes)
-                        .setMaxStreams(12.coerceAtMost(entity.audios.count()))
-                        .build()
-            } else {
-                SoundPool(12.coerceAtMost(entity.audios.count()), AudioManager.STREAM_MUSIC, 0)
-            }
+            val attributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .build()
+            SoundPool.Builder()
+                .setAudioAttributes(attributes)
+                .setMaxStreams(maxOf(1, 12.coerceAtMost(entity.audios.size)))
+                .build()
         } catch (e: Exception) {
             LogUtils.error(TAG, e)
             null

@@ -1,37 +1,76 @@
 apply plugin: 'com.android.library'
-apply plugin: 'kotlin-android'
-
+apply plugin: 'com.vanniktech.maven.publish'
 
 android {
-    compileSdkVersion 28
+    namespace 'com.opensource.svgaplayer'
+    compileSdk 37
+
     defaultConfig {
-        minSdkVersion 14
-        targetSdkVersion 28
-    }
-    compileOptions {
-        kotlinOptions.freeCompilerArgs += ['-module-name', "com.opensource.svgaplayer"]
+        minSdk 23
     }
     buildTypes {
         release {
             minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_1_8
         targetCompatibility JavaVersion.VERSION_1_8
     }
-    packagingOptions {
-        exclude 'META-INF/ASL2.0'
-        exclude 'META-INF/LICENSE'
-        exclude 'META-INF/NOTICE'
-        exclude 'META-INF/NOTICE.txt'
-        exclude 'META-INF/LICENSE.txt'
-        exclude 'META-INF/MANIFEST.MF'
+    packaging {
+        resources {
+            excludes += [
+                'META-INF/ASL2.0',
+                'META-INF/LICENSE',
+                'META-INF/NOTICE',
+                'META-INF/NOTICE.txt',
+                'META-INF/LICENSE.txt',
+                'META-INF/MANIFEST.MF'
+            ]
+        }
     }
 }
 
+kotlin {
+    compilerOptions {
+        freeCompilerArgs.addAll(['-module-name', 'com.opensource.svgaplayer'])
+    }
+}
 
 dependencies {
-    implementation 'com.squareup.wire:wire-runtime:4.4.1'
+    api 'com.squareup.wire:wire-runtime:4.4.1'
+}
+
+mavenPublishing {
+    publishToMavenCentral()
+    signAllPublications()
+
+    coordinates("io.github.liutangsheng", "svgaplayer", "1.0.0")
+
+    pom {
+        name = "SVGAPlayer-Android"
+        description = "SVGAPlayer for Android"
+        inceptionYear = "2017"
+        url = "https://github.com/liutangsheng/SVGAPlayer-Android"
+        licenses {
+            license {
+                name = "The Apache License, Version 2.0"
+                url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+                distribution = "repo"
+            }
+        }
+        developers {
+            developer {
+                id = "liutangsheng"
+                name = "liutangsheng"
+                url = "https://github.com/liutangsheng"
+            }
+        }
+        scm {
+            url = "https://github.com/liutangsheng/SVGAPlayer-Android"
+            connection = "scm:git:git://github.com/liutangsheng/SVGAPlayer-Android.git"
+            developerConnection = "scm:git:ssh://git@github.com/liutangsheng/SVGAPlayer-Android.git"
+        }
+    }
 }

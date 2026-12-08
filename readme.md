@@ -1,15 +1,8 @@
-# Archived
-本仓库已经停止维护，你仍然继续阅读源码及创建分叉，但本仓库不会继续更新，也不会回答任何 issue。
-
-This repo has stopped maintenance, you can still continue to read the source code and create forks, but this repo will not continue to be updated, nor will it answer any issues.
-
 # SVGAPlayer
 
 [简体中文](./readme.zh.md)
 
-## 支持本项目
-
-1. 轻点 GitHub Star，让更多人看到该项目。
+[![Maven Central](https://img.shields.io/maven-central/v/io.github.liutangsheng/svgaplayer)](https://central.sonatype.com/artifact/io.github.liutangsheng/svgaplayer)
 
 ## Introduce
 
@@ -17,7 +10,14 @@ SVGAPlayer is a light-weight animation renderer. You use [tools](http://svga.io/
 
 `SVGAPlayer-Android` render animation natively via Android Canvas Library, brings you a high-performance, low-cost animation experience.
 
+This repository is an actively maintained fork of [yyued/SVGAPlayer-Android](https://github.com/yyued/SVGAPlayer-Android), migrated to **AndroidX** and **AGP 9.3.3 / Gradle 9.5.0**, with performance, memory, and resource-safety improvements, and published to **Maven Central**.
+
 If wonder more information, go to this [website](http://svga.io/).
+
+### Requirements
+
+- Android `minSdk` >= 23
+- AndroidX
 
 ## Usage
 
@@ -25,24 +25,24 @@ Here introduce `SVGAPlayer-Android` usage. Wonder exporting usage? Click [here](
 
 ### Install Via Gradle
 
-We host aar file on JitPack, your need to add `JitPack.io` repo `build.gradle`
+This library is hosted on **Maven Central**. Make sure `mavenCentral()` is configured in your project repositories:
 
-```
-allprojects {
-    repositories {
-        ...
-        maven { url 'https://jitpack.io' }
-    }
+```groovy
+repositories {
+    google()
+    mavenCentral()
 }
 ```
 
-Then, add dependency to app `build.gradle`.
+Then, add the dependency to your module's `build.gradle` (or `build.gradle.kts`):
 
-```
-compile 'com.github.yyued:SVGAPlayer-Android:latest'
+```groovy
+implementation 'io.github.liutangsheng:svgaplayer:1.0.0'
 ```
 
-[![](https://jitpack.io/v/yyued/SVGAPlayer-Android.svg)](https://jitpack.io/#yyued/SVGAPlayer-Android)
+```kotlin
+implementation("io.github.liutangsheng:svgaplayer:1.0.0")
+```
 
 ### Static Parser Support
 Perser#shareParser should be init(context) in Application or other Activity.

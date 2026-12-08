@@ -1,12 +1,23 @@
 # SVGAPlayer
 
+[English](./readme.md)
+
+[![Maven Central](https://img.shields.io/maven-central/v/io.github.liutangsheng/svgaplayer)](https://central.sonatype.com/artifact/io.github.liutangsheng/svgaplayer)
+
 ## 介绍
 
 `SVGAPlayer` 是一个轻量的动画渲染库。你可以使用[工具](http://svga.io/designer.html)从 `Adobe Animate CC` 或者 `Adobe After Effects` 中导出动画文件，然后使用 `SVGAPlayer` 在移动设备上渲染并播放。
 
 `SVGAPlayer-Android` 使用原生 Android Canvas 库渲染动画，为你提供高性能、低开销的动画体验。
 
+本仓库基于原版 [yyued/SVGAPlayer-Android](https://github.com/yyued/SVGAPlayer-Android) 维护与升级，已迁移至 **AndroidX** 与 **AGP 9.3.3 / Gradle 9.5.0**，并针对绘制内存复用、资源释放与边界稳定性进行了优化，现已发布至 **Maven Central**。
+
 如果你想要了解更多细节，请访问[官方网站](http://svga.io/)。
+
+### 环境要求
+
+- Android `minSdk` >= 23
+- AndroidX 项目
 
 ## 用法
 
@@ -14,24 +25,24 @@
 
 ### 使用 Gradle 安装
 
-我们的 aar 包托管在 JitPack 上，你需要将 `JitPack.io` 仓库添加到工程 `build.gradle` 中。
+组件已托管在 **Maven Central**，确保工程中配置了 `mavenCentral()` 仓库：
 
-```
-allprojects {
-    repositories {
-        ...
-        maven { url 'https://jitpack.io' }
-    }
+```groovy
+repositories {
+    google()
+    mavenCentral()
 }
 ```
 
-然后，在应用 `build.gradle` 中添加依赖。
+然后，在应用模块的 `build.gradle`（或 `build.gradle.kts`）中添加依赖：
 
-```
-compile 'com.github.yyued:SVGAPlayer-Android:latest'
+```groovy
+implementation 'io.github.liutangsheng:svgaplayer:1.0.0'
 ```
 
-[![](https://jitpack.io/v/yyued/SVGAPlayer-Android.svg)](https://jitpack.io/#yyued/SVGAPlayer-Android)
+```kotlin
+implementation("io.github.liutangsheng:svgaplayer:1.0.0")
+```
 
 ### Parser 单例支持
 SVGAParser 单例需要在使用之前初始化，

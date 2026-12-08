@@ -33,19 +33,18 @@ class SVGADrawable(val videoItem: SVGAVideoEntity, val dynamicItem: SVGADynamicE
 
     private val drawer = SVGACanvasDrawer(videoItem, dynamicItem)
 
-    override fun draw(canvas: Canvas?) {
+    override fun draw(canvas: Canvas) {
         if (cleared) {
             return
         }
-        canvas?.let {
-            drawer.drawFrame(it,currentFrame, scaleType)
-        }
+        drawer.drawFrame(canvas, currentFrame, scaleType)
     }
 
     override fun setAlpha(alpha: Int) {
 
     }
 
+    @Deprecated("Deprecated in Java")
     override fun getOpacity(): Int {
         return PixelFormat.TRANSPARENT
     }
