@@ -40,9 +40,10 @@ object SVGASoundManager {
             val pool = getSoundPool(maxStreams)
             pool.setOnLoadCompleteListener { _, soundId, status ->
                 LogUtils.debug(TAG, "SoundPool onLoadComplete soundId=$soundId status=$status")
-                if (status == 0) {
-                    soundCallBackMap[soundId]?.onComplete()
+                if (status != 0) {
+                    LogUtils.error(TAG, "SoundPool failed to load soundId=$soundId status=$status")
                 }
+                soundCallBackMap[soundId]?.onComplete()
             }
             soundPool = pool
         }

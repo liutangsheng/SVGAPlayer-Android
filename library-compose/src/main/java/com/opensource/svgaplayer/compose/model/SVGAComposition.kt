@@ -140,7 +140,6 @@ class SVGAComposition {
                 }
             }
 
-            val loadedCount = AtomicInteger(0)
             val expectedLoads = entity.audios.count { audio ->
                 val totalTime = audio.totalTime ?: 0
                 (totalTime != 0) && (audiosFileMap[audio.audioKey] != null)
@@ -150,13 +149,26 @@ class SVGAComposition {
                 return@suspendCancellableCoroutine
             }
 
-            setupSoundPool(entity) {
-                if (loadedCount.incrementAndGet() >= expectedLoads) {
+            val pendingLoads = AtomicInteger(expectedLoads)
+            fun onOneDone() {
+                if (pendingLoads.decrementAndGet() <= 0) {
                     completeOnce()
                 }
             }
+
+            setupSoundPool(entity) {
+                onOneDone()
+            }
             this.audioList = entity.audios.map { audio ->
-                createAudioEntity(audio, audiosFileMap)
+                val item = createAudioEntity(audio, audiosFileMap)
+                val totalTime = audio.totalTime ?: 0
+                if ((totalTime != 0) && (audiosFileMap[audio.audioKey] != null)) {
+                    val id = item.soundID
+                    if ((id == null) || (id <= 0)) {
+                        onOneDone()
+                    }
+                }
+                item
             }
         }
     }
