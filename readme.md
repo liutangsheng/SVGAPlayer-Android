@@ -249,6 +249,134 @@ SVGASoundManager.release()
 SVGASoundManager.setVolume(volume, entity)
 ```
 
+## Jetpack Compose
+
+The `:library-compose` module is a standalone, pure **Jetpack Compose** implementation of `SVGAPlayer-Android` (no `AndroidView` wrapper and zero dependency on `:library`). It advances frames via `withFrameNanos`, reads frame state strictly in the Draw phase (**zero recomposition per frame**), uses GPU-native bounded `saveLayer(DST_IN)` matte compositing, and bundles ProGuard consumer rules (`consumer-rules.pro`) automatically.
+
+### Install
+
+```kotlin
+// When using the local module in this repository:
+implementation(project(":library-compose"))
+
+// Planned Maven Central coordinates (not yet published):
+// implementation("io.github.liutangsheng:svgaplayer-compose:1.0.0")
+```
+
+> **Note:** `:library-compose` requires `compileSdk >= 37`, `minSdk >= 23`, and JVM target `11` (`JavaVersion.VERSION_11`).
+
+### Basic Usage
+
+```kotlin
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
+import com.opensource.svgaplayer.compose.model.SVGACompositionResult
+import com.opensource.svgaplayer.compose.model.SVGACompositionSpec
+import com.opensource.svgaplayer.compose.ui.SVGAPlayer
+import com.opensource.svgaplayer.compose.ui.rememberSVGAComposition
+
+@Composable
+fun BasicSVGASample() {
+    // Also supports Url(...), File(...), RawRes(...), and Stream(...)
+    val spec = remember { SVGACompositionSpec.Asset("MerryChristmas.svga") }
+    when (val result = rememberSVGAComposition(spec)) {
+        is SVGACompositionResult.Loading -> { /* show loading UI */ }
+        is SVGACompositionResult.Error -> { /* handle result.throwable */ }
+        is SVGACompositionResult.Success -> {
+            SVGAPlayer(
+                composition = result.composition,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Fit,
+                alignment = Alignment.Center,
+            )
+        }
+    }
+}
+```
+
+### Playback Controls
+
+```kotlin
+import com.opensource.svgaplayer.compose.state.rememberSVGAPlayerState
+import com.opensource.svgaplayer.compose.utils.SVGAFillMode
+import com.opensource.svgaplayer.compose.utils.SVGARange
+
+val playerState = rememberSVGAPlayerState(
+    autoPlay = true,
+    iterations = 0, // 0 = infinite loop
+    fillMode = SVGAFillMode.Forward,
+    speed = 1f,
+)
+
+// Control playback:
+playerState.play(range = SVGARange(location = 0, length = 30), reverse = false)
+playerState.pause()
+playerState.restart()
+playerState.stepToFrame(frame = 10, andPlay = false)
+playerState.stepToPercentage(percentage = 0.5f, andPlay = true)
+```
+
+### Dynamic Content & Click Areas
+
+```kotlin
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import com.opensource.svgaplayer.compose.dynamic.rememberSVGADynamicState
+
+val dynamicState = rememberSVGADynamicState {
+    setHidden(value = false, forKey = "bg")
+    setDynamicImage(imageBitmap = avatarBitmap, forKey = "avatar")
+    setDynamicText(
+        text = "Compose",
+        style = TextStyle(color = Color.Yellow, fontSize = 18.sp, fontWeight = FontWeight.Bold),
+        forKey = "99",
+    )
+    setDynamicDrawer(forKey = "dengziqi") { frameIndex, size ->
+        drawCircle(
+            color = Color.Cyan.copy(alpha = 0.25f),
+            radius = (minOf(size.width, size.height) / 3f) + (frameIndex % 10),
+            center = Offset(size.width / 2f, size.height / 2f),
+        )
+    }
+    setClickArea(listOf("99", "dengziqi"))
+}
+
+SVGAPlayer(
+    composition = composition,
+    state = playerState,
+    dynamicState = dynamicState,
+    onClickArea = { key -> /* handle click on key */ },
+)
+```
+
+> `setDynamicText` also supports Android `TextPaint`, `StaticLayout`, and `BoringLayout` overloads for smooth migration from `:library`.
+
+### Audio & Lifecycle
+
+```kotlin
+import com.opensource.svgaplayer.compose.audio.SVGASoundManager
+
+// Optional: initialize once (e.g. in Application/Activity onCreate)
+SVGASoundManager.init()
+
+SVGAPlayer(
+    composition = composition,
+    muted = false,
+    volume = 1f,
+    clearsAfterDetached = false, // set true to release composition data on dispose
+)
+```
+
+See the full interactive demo in [ComposeSVGAPlaygroundActivity.kt](./app/src/main/java/com/example/ponycui_home/svgaplayer/ComposeSVGAPlaygroundActivity.kt).
+
 ## Features
 
 Here are many feature samples.

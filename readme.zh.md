@@ -239,6 +239,133 @@ SVGASoundManager.release()
 SVGASoundManager.setVolume(volume, entity)
 ```
 
+## Jetpack Compose 使用示例
+
+`:library-compose` 是一个完全独立、纯 **Jetpack Compose** 实现的 `SVGAPlayer-Android` 模块（不包裹 `AndroidView`，零依赖 `:library`）。它通过 `withFrameNanos` 驱动播放，仅在 Draw 阶段读取帧状态（**播放期每帧 0 Recomposition**），使用 GPU 原生有界 `saveLayer(DST_IN)` Matte 合成，并自动附带 ProGuard 混淆规则（`consumer-rules.pro`）。
+
+### 安装
+
+```kotlin
+// 在当前仓库中直接引用本地模块：
+implementation(project(":library-compose"))
+
+// 预留的 Maven Central 坐标（尚未发布）：
+// implementation("io.github.liutangsheng:svgaplayer-compose:1.0.0")
+```
+
+> **环境要求**：`:library-compose` 需要 `compileSdk >= 37`、`minSdk >= 23` 以及 JVM target `11`（`JavaVersion.VERSION_11`）。
+
+### 基础用法
+
+```kotlin
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
+import com.opensource.svgaplayer.compose.model.SVGACompositionResult
+import com.opensource.svgaplayer.compose.model.SVGACompositionSpec
+import com.opensource.svgaplayer.compose.ui.SVGAPlayer
+import com.opensource.svgaplayer.compose.ui.rememberSVGAComposition
+
+@Composable
+fun BasicSVGASample() {
+    // 同样支持 Url(...)、File(...)、RawRes(...) 和 Stream(...)
+    val spec = remember { SVGACompositionSpec.Asset("MerryChristmas.svga") }
+    when (val result = rememberSVGAComposition(spec)) {
+        is SVGACompositionResult.Loading -> { /* 加载中占位 */ }
+        is SVGACompositionResult.Error -> { /* 处理 result.throwable */ }
+        is SVGACompositionResult.Success -> {
+            SVGAPlayer(
+                composition = result.composition,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Fit,
+                alignment = Alignment.Center,
+            )
+        }
+    }
+}
+```
+
+### 播放控制
+
+```kotlin
+import com.opensource.svgaplayer.compose.state.rememberSVGAPlayerState
+import com.opensource.svgaplayer.compose.utils.SVGAFillMode
+import com.opensource.svgaplayer.compose.utils.SVGARange
+
+val playerState = rememberSVGAPlayerState(
+    autoPlay = true,
+    iterations = 0, // 0 表示无限循环
+    fillMode = SVGAFillMode.Forward,
+    speed = 1f,
+)
+
+// 控制播放：
+playerState.play(range = SVGARange(location = 0, length = 30), reverse = false)
+playerState.pause()
+playerState.restart()
+playerState.stepToFrame(frame = 10, andPlay = false)
+playerState.stepToPercentage(percentage = 0.5f, andPlay = true)
+```
+
+### 动态元素与点击区域
+
+```kotlin
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import com.opensource.svgaplayer.compose.dynamic.rememberSVGADynamicState
+
+val dynamicState = rememberSVGADynamicState {
+    setHidden(value = false, forKey = "bg")
+    setDynamicImage(imageBitmap = avatarBitmap, forKey = "avatar")
+    setDynamicText(
+        text = "Compose",
+        style = TextStyle(color = Color.Yellow, fontSize = 18.sp, fontWeight = FontWeight.Bold),
+        forKey = "99",
+    )
+    setDynamicDrawer(forKey = "dengziqi") { frameIndex, size ->
+        drawCircle(
+            color = Color.Cyan.copy(alpha = 0.25f),
+            radius = (minOf(size.width, size.height) / 3f) + (frameIndex % 10),
+            center = Offset(size.width / 2f, size.height / 2f),
+        )
+    }
+    setClickArea(listOf("99", "dengziqi"))
+}
+
+SVGAPlayer(
+    composition = composition,
+    state = playerState,
+    dynamicState = dynamicState,
+    onClickArea = { key -> /* 处理点击回调 */ },
+)
+```
+
+> `setDynamicText` 同时保留了 Android 原生 `TextPaint`、`StaticLayout` 与 `BoringLayout` 重载，便于从 `:library` 平滑迁移。
+
+### 音频与生命周期
+
+```kotlin
+import com.opensource.svgaplayer.compose.audio.SVGASoundManager
+
+// 可选：在 Application 或 Activity onCreate 中初始化一次
+SVGASoundManager.init()
+
+SVGAPlayer(
+    composition = composition,
+    muted = false,
+    volume = 1f,
+    clearsAfterDetached = false, // 设为 true 时会在离屏 dispose 时释放动画数据
+)
+```
+
+完整交互示例请查看 [ComposeSVGAPlaygroundActivity.kt](./app/src/main/java/com/example/ponycui_home/svgaplayer/ComposeSVGAPlaygroundActivity.kt)。
 
 ## 功能示例
 
