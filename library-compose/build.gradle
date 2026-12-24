@@ -55,7 +55,7 @@ dependencies {
     // Pinned to 2026.09.00 for compileSdk 37 and minSdk 23 compatibility.
     //noinspection GradleDependency
     def composeBom = platform('androidx.compose:compose-bom:2026.09.00')
-    implementation composeBom
+    api composeBom
     androidTestImplementation composeBom
 
     api 'androidx.compose.ui:ui'
@@ -73,7 +73,7 @@ mavenPublishing {
     publishToMavenCentral()
     signAllPublications()
 
-    coordinates("io.github.liutangsheng", "svgaplayer-compose", "1.0.0")
+    coordinates("io.github.liutangsheng", "svgaplayer-compose", "1.1.0")
 
     pom {
         name = "SVGAPlayer-Android-Compose"

@@ -245,13 +245,15 @@ SVGASoundManager.setVolume(volume, entity)
 
 ### 安装
 
-```kotlin
-// 在当前仓库中直接引用本地模块：
-implementation(project(":library-compose"))
-
-// 预留的 Maven Central 坐标（尚未发布）：
-// implementation("io.github.liutangsheng:svgaplayer-compose:1.0.0")
+```groovy
+implementation 'io.github.liutangsheng:svgaplayer-compose:1.1.0'
 ```
+
+```kotlin
+implementation("io.github.liutangsheng:svgaplayer-compose:1.1.0")
+```
+
+> 在当前仓库中也可直接通过 `implementation(project(":library-compose"))` 引用本地模块。
 
 > **环境要求**：`:library-compose` 需要 `compileSdk >= 37`、`minSdk >= 23` 以及 JVM target `11`（`JavaVersion.VERSION_11`）。
 

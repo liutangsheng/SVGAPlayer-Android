@@ -255,13 +255,15 @@ The `:library-compose` module is a standalone, pure **Jetpack Compose** implemen
 
 ### Install
 
-```kotlin
-// When using the local module in this repository:
-implementation(project(":library-compose"))
-
-// Planned Maven Central coordinates (not yet published):
-// implementation("io.github.liutangsheng:svgaplayer-compose:1.0.0")
+```groovy
+implementation 'io.github.liutangsheng:svgaplayer-compose:1.1.0'
 ```
+
+```kotlin
+implementation("io.github.liutangsheng:svgaplayer-compose:1.1.0")
+```
+
+> Or reference the local module in this repository via `implementation(project(":library-compose"))`.
 
 > **Note:** `:library-compose` requires `compileSdk >= 37`, `minSdk >= 23`, and JVM target `11` (`JavaVersion.VERSION_11`).
 
