@@ -1,5 +1,6 @@
 package com.opensource.svgaplayer.drawer
 
+import android.annotation.SuppressLint
 import android.graphics.*
 import android.text.StaticLayout
 import android.text.TextUtils
@@ -7,8 +8,9 @@ import android.widget.ImageView
 import com.opensource.svgaplayer.SVGADynamicEntity
 import com.opensource.svgaplayer.SVGASoundManager
 import com.opensource.svgaplayer.SVGAVideoEntity
-import com.opensource.svgaplayer.entities.SVGAVideoShapeEntity
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.sqrt
 
 /**
@@ -19,143 +21,319 @@ internal class SVGACanvasDrawer(videoItem: SVGAVideoEntity, val dynamicItem: SVG
 
     private val sharedValues = ShareValues()
     private val drawTextCache: HashMap<String, Bitmap> = hashMapOf()
-    private val pathCache = PathCache()
     private val matteSprites = HashMap<String, SVGADrawerSprite>()
     private val clickMatrixValues = FloatArray(9)
-
-    private var beginIndexList: BooleanArray? = null
-    private var endIndexList: BooleanArray? = null
+    private val activeMatteBounds = RectF()
+    private val tempBoundsRect = RectF()
 
     override fun drawFrame(canvas: Canvas, frameIndex: Int, scaleType: ImageView.ScaleType) {
         super.drawFrame(canvas, frameIndex, scaleType)
+        if (dynamicItem.isTextDirty) {
+            this.drawTextCache.clear()
+            dynamicItem.isTextDirty = false
+        }
         playAudio(frameIndex)
-        this.pathCache.onSizeChanged(canvas)
         val sprites = requestFrameSprites(frameIndex)
         if (sprites.isEmpty()) return
-        matteSprites.clear()
+
         var saveID = -1
-        beginIndexList = null
-        endIndexList = null
-
-        var hasMatteLayer = false
-        sprites[0].imageKey?.let {
-            if (it.endsWith(".matte")) {
-                hasMatteLayer = true
-            }
-        }
-        sprites.forEachIndexed { index, svgaDrawerSprite ->
-
-            // Save matte sprite
-            svgaDrawerSprite.imageKey?.let {
-                if (!hasMatteLayer) {
-                    // Normal sprite
-                    drawSprite(svgaDrawerSprite, canvas, frameIndex)
-                    return@forEachIndexed
+        try {
+            val hasMatteLayer = videoItem.hasMatteLayer
+            if (!hasMatteLayer) {
+                for (index in 0 until sprites.size) {
+                    drawSprite(sprites[index], canvas, frameIndex)
                 }
-                // Cache matte sprite
-                if (it.endsWith(".matte")) {
-                    matteSprites[it] = svgaDrawerSprite
-                    return@forEachIndexed
-                }
+                return
             }
-            // Is matte begin
-            if (isMatteBegin(index, sprites)) {
-                saveID = canvas.saveLayer(0f, 0f, canvas.width.toFloat(), canvas.height.toFloat(), null)
-            }
-            // Normal matte
-            drawSprite(svgaDrawerSprite, canvas, frameIndex)
 
-            // Is matte end
-            if (isMatteEnd(index, sprites)) {
-                matteSprites[svgaDrawerSprite.matteKey]?.let {
-                    drawSprite(it, this.sharedValues.shareMatteCanvas(canvas.width, canvas.height), frameIndex)
-                    canvas.drawBitmap(this.sharedValues.sharedMatteBitmap(), 0f, 0f, this.sharedValues.shareMattePaint())
-                    if (saveID != -1) {
-                        canvas.restoreToCount(saveID)
-                    } else {
-                        canvas.restore()
+            matteSprites.clear()
+            var skipCurrentMatteGroup = false
+            var activeMatteSprite: SVGADrawerSprite? = null
+
+            for (index in 0 until sprites.size) {
+                val svgaDrawerSprite = sprites[index]
+                if (svgaDrawerSprite.isMatte) {
+                    svgaDrawerSprite.imageKey?.let { matteSprites[it] = svgaDrawerSprite }
+                    continue
+                }
+
+                val isBegin = isMatteBegin(index, sprites)
+                val isEnd = isMatteEnd(index, sprites)
+
+                if (isBegin) {
+                    val matteSprite = matteSprites[svgaDrawerSprite.matteKey]
+                    activeMatteSprite = matteSprite
+                    if (matteSprite != null) {
+                        val visible = computeMatteLayerBounds(matteSprite, canvas, activeMatteBounds)
+                        val hasCallbacks = dynamicItem.dynamicIClickArea.isNotEmpty() ||
+                            dynamicItem.dynamicDrawer.isNotEmpty() ||
+                            dynamicItem.dynamicDrawerSized.isNotEmpty()
+                        if (!visible && !hasCallbacks) {
+                            skipCurrentMatteGroup = true
+                        } else if (visible) {
+                            saveID = canvas.saveLayer(activeMatteBounds, null)
+                        } else {
+                            // Matte is invisible/offscreen, but click/dynamic callbacks must still run
+                            saveID = canvas.save()
+                            canvas.clipRect(0f, 0f, 0f, 0f)
+                        }
                     }
-                    return@forEachIndexed
+                }
+
+                if (!skipCurrentMatteGroup) {
+                    drawSprite(svgaDrawerSprite, canvas, frameIndex)
+                }
+
+                if (isEnd) {
+                    if (skipCurrentMatteGroup) {
+                        skipCurrentMatteGroup = false
+                    } else if (saveID != -1) {
+                        val matteSprite = activeMatteSprite
+                        if ((matteSprite != null) && !activeMatteBounds.isEmpty) {
+                            val matteSaveID = canvas.saveLayer(activeMatteBounds, sharedValues.shareMattePaint())
+                            drawSprite(matteSprite, canvas, frameIndex)
+                            canvas.restoreToCount(matteSaveID)
+                            canvas.restoreToCount(saveID)
+                        } else {
+                            canvas.restoreToCount(saveID)
+                        }
+                        saveID = -1
+                    }
+                    activeMatteSprite = null
                 }
             }
+        } finally {
+            if (saveID != -1) {
+                canvas.restoreToCount(saveID)
+            }
+            releaseFrameSprites(sprites)
         }
-        releaseFrameSprites(sprites)
     }
 
     private fun isMatteBegin(spriteIndex: Int, sprites: List<SVGADrawerSprite>): Boolean {
-        if (beginIndexList == null) {
-            val boolArray = BooleanArray(sprites.size)
-            sprites.forEachIndexed { index, svgaDrawerSprite ->
-                svgaDrawerSprite.imageKey?.let {
-                    if (it.endsWith(".matte")) {
-                        return@forEachIndexed
-                    }
-                }
-                svgaDrawerSprite.matteKey?.let {
-                    if (it.isNotEmpty() && index > 0) {
-                        val lastSprite = sprites[index - 1]
-                        if (lastSprite.matteKey.isNullOrEmpty() || lastSprite.matteKey != svgaDrawerSprite.matteKey) {
-                            boolArray[index] = true
-                        }
-                    }
-                }
-            }
-            beginIndexList = boolArray
+        val sprite = sprites[spriteIndex]
+        if (sprite.isMatte) {
+            return false
         }
-        return beginIndexList?.get(spriteIndex) ?: false
+        val matteKey = sprite.matteKey
+        if (matteKey.isNullOrEmpty() || spriteIndex <= 0) {
+            return false
+        }
+        val lastSprite = sprites[spriteIndex - 1]
+        val lastMatteKey = lastSprite.matteKey
+        return lastSprite.isMatte || lastMatteKey.isNullOrEmpty() || lastMatteKey != matteKey
     }
 
     private fun isMatteEnd(spriteIndex: Int, sprites: List<SVGADrawerSprite>): Boolean {
-        if (endIndexList == null) {
-            val boolArray = BooleanArray(sprites.size)
-            sprites.forEachIndexed { index, svgaDrawerSprite ->
-                svgaDrawerSprite.imageKey?.let {
-                    if (it.endsWith(".matte")) {
-                        return@forEachIndexed
-                    }
+        val sprite = sprites[spriteIndex]
+        if (sprite.isMatte) {
+            return false
+        }
+        val matteKey = sprite.matteKey
+        if (matteKey.isNullOrEmpty()) {
+            return false
+        }
+        if (spriteIndex == sprites.size - 1) {
+            return true
+        }
+        val nextSprite = sprites[spriteIndex + 1]
+        val nextMatteKey = nextSprite.matteKey
+        return nextSprite.isMatte || nextMatteKey.isNullOrEmpty() || nextMatteKey != matteKey
+    }
+
+    /**
+     * Computes a tight, conservative screen-space bounding rect for [matteSprite],
+     * intersected with [canvas] and rounded to 32px dimensions for stable GPU FBO reuse.
+     * Returns false if the matte is completely invisible or outside the canvas.
+     */
+    private fun computeMatteLayerBounds(
+        matteSprite: SVGADrawerSprite,
+        canvas: Canvas,
+        outBounds: RectF,
+    ): Boolean {
+        outBounds.setEmpty()
+        val canvasW = canvas.width.toFloat()
+        val canvasH = canvas.height.toFloat()
+        if (canvasW <= 0f || canvasH <= 0f) {
+            return false
+        }
+        if (matteSprite.frameEntity.alpha <= 0.0) {
+            return false
+        }
+        val imageKey = matteSprite.imageKey
+        if (imageKey != null &&
+            (dynamicItem.dynamicDrawer.containsKey(imageKey) || dynamicItem.dynamicDrawerSized.containsKey(imageKey))
+        ) {
+            outBounds.set(0f, 0f, canvasW, canvasH)
+            return true
+        }
+
+        val frameMatrix = shareFrameMatrix(matteSprite.frameEntity.transform)
+        val isImageHidden = imageKey != null &&
+            dynamicItem.dynamicHidden.isNotEmpty() &&
+            dynamicItem.dynamicHidden[imageKey] == true
+        if (!isImageHidden) {
+            val bitmapKey = matteSprite.bitmapKey
+            val drawingBitmap = bitmapKey?.let { key ->
+                (if (dynamicItem.dynamicImage.isNotEmpty()) dynamicItem.dynamicImage[key] else null)
+                    ?: videoItem.imageMap[key]
+            }
+            if (drawingBitmap != null && !drawingBitmap.isRecycled && drawingBitmap.width > 0 && drawingBitmap.height > 0) {
+                val layout = matteSprite.frameEntity.layout
+                tempBoundsRect.set(0f, 0f, layout.width.toFloat(), layout.height.toFloat())
+                tempBoundsRect.sort()
+                frameMatrix.mapRect(tempBoundsRect)
+                outBounds.union(tempBoundsRect)
+            }
+        }
+
+        val shapes = matteSprite.frameEntity.shapes
+        if (shapes.isNotEmpty()) {
+            var scaleComputed = false
+            var cachedScale = 0f
+            for (i in 0 until shapes.size) {
+                val shape = shapes[i]
+                val styles = shape.styles
+                val hasFill = (styles?.fill ?: 0) != 0
+                val strokeWidth = styles?.strokeWidth ?: 0f
+                if (!hasFill && strokeWidth <= 0f) {
+                    continue
                 }
-                svgaDrawerSprite.matteKey?.let {
-                    if (it.isNotEmpty()) {
-                        if (index == sprites.size - 1) {
-                            boolArray[index] = true
-                        } else {
-                            val nextSprite = sprites[index + 1]
-                            if (nextSprite.matteKey.isNullOrEmpty() || nextSprite.matteKey != svgaDrawerSprite.matteKey) {
-                                boolArray[index] = true
+                val localBounds = shape.getShapeBounds() ?: continue
+                val shapeMatrix = sharedValues.sharedMatrix2()
+                shape.transform?.let { shapeMatrix.postConcat(it) }
+                shapeMatrix.postConcat(frameMatrix)
+                tempBoundsRect.set(localBounds)
+                shapeMatrix.mapRect(tempBoundsRect)
+                if (strokeWidth > 0f) {
+                    if (!scaleComputed) {
+                        cachedScale = matrixScale(frameMatrix)
+                        scaleComputed = true
+                    }
+                    val strokePx = strokeWidth * cachedScale
+                    val pad = if (strokePx <= 0f) {
+                        // Android Paint renders strokeWidth == 0f as a 1px hairline stroke
+                        1f
+                    } else {
+                        val lineJoin = styles?.lineJoin
+                        val lineCap = styles?.lineCap
+                        if (lineJoin == null || lineJoin.equals("miter", ignoreCase = true)) {
+                            val rawMiter = styles?.miterLimit ?: 0
+                            // drawShape sets paint.strokeMiter = miterLimit * scale; negative values are ignored by Paint (default 4.0f)
+                            val effectiveMiter = when {
+                                rawMiter < 0 -> 4.0f
+                                rawMiter > 0 -> (rawMiter * cachedScale).coerceAtLeast(1.5f)
+                                else -> 1.5f
                             }
+                            (strokePx * 0.5f * effectiveMiter).coerceAtLeast(strokePx * 0.75f)
+                        } else if (lineCap.equals("square", ignoreCase = true)) {
+                            strokePx * 0.75f
+                        } else {
+                            strokePx * 0.5f
                         }
                     }
+                    tempBoundsRect.inset(-pad, -pad)
                 }
+                outBounds.union(tempBoundsRect)
             }
-            endIndexList = boolArray
         }
-        return endIndexList?.get(spriteIndex) ?: false
+
+        if (outBounds.isEmpty) {
+            return false
+        }
+
+        // Expand slightly for anti-aliasing / bilinear filter edge safety
+        outBounds.inset(-2f, -2f)
+        if (!outBounds.intersect(0f, 0f, canvasW, canvasH)) {
+            outBounds.setEmpty()
+            return false
+        }
+
+        // Stabilize offscreen layer width/height to 32px multiples to avoid GPU scratch FBO churn
+        val left = floor(outBounds.left).coerceAtLeast(0f)
+        val top = floor(outBounds.top).coerceAtLeast(0f)
+        val rawW = (ceil(outBounds.right) - left).toInt().coerceAtLeast(1)
+        val rawH = (ceil(outBounds.bottom) - top).toInt().coerceAtLeast(1)
+        val bucketW = ((rawW + 31) and 31.inv()).toFloat().coerceAtMost(canvasW)
+        val bucketH = ((rawH + 31) and 31.inv()).toFloat().coerceAtMost(canvasH)
+
+        var adjustedLeft = left
+        var right = left + bucketW
+        if (right > canvasW) {
+            right = canvasW
+            adjustedLeft = (canvasW - bucketW).coerceAtLeast(0f)
+        }
+
+        var adjustedTop = top
+        var bottom = top + bucketH
+        if (bottom > canvasH) {
+            bottom = canvasH
+            adjustedTop = (canvasH - bucketH).coerceAtLeast(0f)
+        }
+
+        outBounds.set(adjustedLeft, adjustedTop, right, bottom)
+        return !outBounds.isEmpty
     }
 
     private fun playAudio(frameIndex: Int) {
-        this.videoItem.audioList.forEach { audio ->
+        val audioList = this.videoItem.audioList
+        if (audioList.isEmpty()) return
+        var hasEvent = false
+        for (i in 0 until audioList.size) {
+            val audio = audioList[i]
             if (audio.startFrame == frameIndex) {
-                if (SVGASoundManager.isInit()) {
-                    audio.soundID?.let { soundID ->
-                        audio.playID = SVGASoundManager.play(soundID)
+                audio.pendingPlayCount.incrementAndGet()
+                hasEvent = true
+            } else if (audio.endFrame == frameIndex ||
+                // Read pendingPlayCount BEFORE playID to pair with executor's write-playID-then-decrement order
+                (audio.endFrame < frameIndex && (audio.pendingPlayCount.get() > 0 || audio.playID != null))
+            ) {
+                hasEvent = true
+            }
+        }
+        if (!hasEvent) return
+        val generation = this.videoItem.audioGeneration.get()
+        val soundPool = this.videoItem.soundPool
+        SVGASoundManager.audioExecutor.execute {
+            val useSoundManager = soundPool == null && SVGASoundManager.isInit()
+            val isValid = this.videoItem.audioGeneration.get() == generation
+            val customVolume = this.videoItem.audioVolume
+            for (i in 0 until audioList.size) {
+                val audio = audioList[i]
+                if (audio.startFrame == frameIndex) {
+                    try {
+                        if (isValid) {
+                            audio.playID?.let { prevPlayId ->
+                                if (useSoundManager) {
+                                    SVGASoundManager.stop(prevPlayId)
+                                } else {
+                                    soundPool?.stop(prevPlayId)
+                                }
+                                audio.playID = null
+                            }
+                            audio.soundID?.let { soundID ->
+                                audio.playID = if (useSoundManager) {
+                                    SVGASoundManager.play(soundID, customVolume)
+                                } else {
+                                    val vol = customVolume ?: 1.0f
+                                    soundPool?.play(soundID, vol, vol, 1, 0, 1.0f)
+                                }
+                            }
+                        }
+                    } finally {
+                        audio.pendingPlayCount.decrementAndGet()
                     }
-                } else {
-                    this.videoItem.soundPool?.let { soundPool ->
-                        audio.soundID?.let { soundID ->
-                            audio.playID = soundPool.play(soundID, 1.0f, 1.0f, 1, 0, 1.0f)
+                }
+                if (audio.endFrame <= frameIndex) {
+                    audio.playID?.let { playId ->
+                        if (useSoundManager) {
+                            SVGASoundManager.stop(playId)
+                        } else {
+                            soundPool?.stop(playId)
                         }
                     }
+                    audio.playID = null
                 }
-            }
-            if (audio.endFrame <= frameIndex) {
-                audio.playID?.let {
-                    if (SVGASoundManager.isInit()) {
-                        SVGASoundManager.stop(it)
-                    } else {
-                        this.videoItem.soundPool?.stop(it)
-                    }
-                }
-                audio.playID = null
             }
         }
     }
@@ -176,12 +354,13 @@ internal class SVGACanvasDrawer(videoItem: SVGAVideoEntity, val dynamicItem: SVG
 
     private fun drawImage(sprite: SVGADrawerSprite, canvas: Canvas) {
         val imageKey = sprite.imageKey ?: return
-        if (dynamicItem.dynamicHidden[imageKey] == true) {
+        if (dynamicItem.dynamicHidden.isNotEmpty() && dynamicItem.dynamicHidden[imageKey] == true) {
             return
         }
-        val bitmapKey = if (imageKey.endsWith(".matte")) imageKey.substring(0, imageKey.length - 6) else imageKey
-        val drawingBitmap = (dynamicItem.dynamicImage[bitmapKey] ?: videoItem.imageMap[bitmapKey])
-                ?: return
+        val bitmapKey = sprite.bitmapKey ?: return
+        val drawingBitmap = (if (dynamicItem.dynamicImage.isNotEmpty()) dynamicItem.dynamicImage[bitmapKey] else null)
+            ?: videoItem.imageMap[bitmapKey]
+            ?: return
         if (drawingBitmap.isRecycled || drawingBitmap.width <= 0 || drawingBitmap.height <= 0) {
             return
         }
@@ -190,37 +369,46 @@ internal class SVGACanvasDrawer(videoItem: SVGAVideoEntity, val dynamicItem: SVG
         paint.isAntiAlias = videoItem.antiAlias
         paint.isFilterBitmap = videoItem.antiAlias
         paint.alpha = (sprite.frameEntity.alpha * 255).toInt()
-        if (sprite.frameEntity.maskPath != null) {
-            val maskPath = sprite.frameEntity.maskPath ?: return
+
+        val scaleX = (sprite.frameEntity.layout.width / drawingBitmap.width).toFloat()
+        val scaleY = (sprite.frameEntity.layout.height / drawingBitmap.height).toFloat()
+        val maskPath = sprite.frameEntity.maskPath
+        if (maskPath != null) {
             canvas.save()
-            val path = this.sharedValues.sharedPath()
-            maskPath.buildPath(path)
-            path.transform(frameMatrix)
-            canvas.clipPath(path)
-            frameMatrix.preScale(
-                (sprite.frameEntity.layout.width / drawingBitmap.width).toFloat(),
-                (sprite.frameEntity.layout.height / drawingBitmap.height).toFloat()
-            )
-            canvas.drawBitmap(drawingBitmap, frameMatrix, paint)
+            canvas.concat(frameMatrix)
+            canvas.clipPath(maskPath.getPath())
+            canvas.scale(scaleX, scaleY)
+            canvas.drawBitmap(drawingBitmap, 0f, 0f, paint)
             canvas.restore()
+            if (dynamicItem.dynamicIClickArea.isNotEmpty() || hasDynamicText()) {
+                frameMatrix.preScale(scaleX, scaleY)
+            }
         } else {
-            frameMatrix.preScale(
-                (sprite.frameEntity.layout.width / drawingBitmap.width).toFloat(),
-                (sprite.frameEntity.layout.height / drawingBitmap.height).toFloat()
-            )
+            frameMatrix.preScale(scaleX, scaleY)
             canvas.drawBitmap(drawingBitmap, frameMatrix, paint)
         }
-        dynamicItem.dynamicIClickArea[imageKey]?.let { listener ->
-            frameMatrix.getValues(clickMatrixValues)
-            listener.onResponseArea(
-                imageKey,
-                clickMatrixValues[2].toInt(),
-                clickMatrixValues[5].toInt(),
-                (drawingBitmap.width * clickMatrixValues[0] + clickMatrixValues[2]).toInt(),
-                (drawingBitmap.height * clickMatrixValues[4] + clickMatrixValues[5]).toInt(),
-            )
+
+        if (dynamicItem.dynamicIClickArea.isNotEmpty()) {
+            dynamicItem.dynamicIClickArea[imageKey]?.let { listener ->
+                frameMatrix.getValues(clickMatrixValues)
+                listener.onResponseArea(
+                    imageKey,
+                    clickMatrixValues[2].toInt(),
+                    clickMatrixValues[5].toInt(),
+                    (drawingBitmap.width * clickMatrixValues[0] + clickMatrixValues[2]).toInt(),
+                    (drawingBitmap.height * clickMatrixValues[4] + clickMatrixValues[5]).toInt(),
+                )
+            }
         }
-        drawTextOnBitmap(canvas, drawingBitmap, sprite, frameMatrix)
+        if (hasDynamicText()) {
+            drawTextOnBitmap(canvas, drawingBitmap, sprite, frameMatrix)
+        }
+    }
+
+    private fun hasDynamicText(): Boolean {
+        return dynamicItem.dynamicText.isNotEmpty() ||
+            dynamicItem.dynamicBoringLayoutText.isNotEmpty() ||
+            dynamicItem.dynamicStaticLayoutText.isNotEmpty()
     }
 
     private fun drawTextOnBitmap(canvas: Canvas, drawingBitmap: Bitmap, sprite: SVGADrawerSprite, frameMatrix: Matrix) {
@@ -273,13 +461,7 @@ internal class SVGACanvasDrawer(videoItem: SVGAVideoEntity, val dynamicItem: SVG
                 textBitmap = cached
             } ?: run {
                 staticLayout.paint.isAntiAlias = true
-                val lineMax = try {
-                    val field = StaticLayout::class.java.getDeclaredField("mMaximumVisibleLineCount")
-                    field.isAccessible = true
-                    field.getInt(staticLayout)
-                } catch (_: Exception) {
-                    Int.MAX_VALUE
-                }
+                val lineMax = getStaticLayoutMaxLines(staticLayout)
                 val layout = StaticLayout.Builder
                     .obtain(staticLayout.text, 0, staticLayout.text.length, staticLayout.paint, drawingBitmap.width)
                     .setAlignment(staticLayout.alignment)
@@ -298,16 +480,14 @@ internal class SVGACanvasDrawer(videoItem: SVGAVideoEntity, val dynamicItem: SVG
             val paint = this.sharedValues.sharedPaint()
             paint.isAntiAlias = videoItem.antiAlias
             paint.alpha = (sprite.frameEntity.alpha * 255).toInt()
-            if (sprite.frameEntity.maskPath != null) {
-                val maskPath = sprite.frameEntity.maskPath ?: return@let
+            val maskPath = sprite.frameEntity.maskPath
+            if (maskPath != null) {
                 canvas.save()
                 canvas.concat(frameMatrix)
                 canvas.clipRect(0, 0, drawingBitmap.width, drawingBitmap.height)
                 val bitmapShader = BitmapShader(bitmap, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
                 paint.shader = bitmapShader
-                val path = this.sharedValues.sharedPath()
-                maskPath.buildPath(path)
-                canvas.drawPath(path, paint)
+                canvas.drawPath(maskPath.getPath(), paint)
                 canvas.restore()
             } else {
                 paint.isFilterBitmap = videoItem.antiAlias
@@ -316,91 +496,103 @@ internal class SVGACanvasDrawer(videoItem: SVGAVideoEntity, val dynamicItem: SVG
         }
     }
 
+    @SuppressLint("DiscouragedPrivateApi", "PrivateApi")
+    private fun getStaticLayoutMaxLines(staticLayout: StaticLayout): Int {
+        return try {
+            val field = StaticLayout::class.java.getDeclaredField("mMaximumVisibleLineCount")
+            field.isAccessible = true
+            field.getInt(staticLayout)
+        } catch (_: Exception) {
+            Int.MAX_VALUE
+        }
+    }
+
     private fun drawShape(sprite: SVGADrawerSprite, canvas: Canvas) {
+        val shapes = sprite.frameEntity.shapes
+        if (shapes.isEmpty()) {
+            return
+        }
         val frameMatrix = shareFrameMatrix(sprite.frameEntity.transform)
-        sprite.frameEntity.shapes.forEach { shape ->
+        val maskPath = sprite.frameEntity.maskPath
+        val frameAlpha = (sprite.frameEntity.alpha * 255).toInt()
+        val clampedAlpha = frameAlpha.coerceIn(0, 255)
+        for (i in 0 until shapes.size) {
+            val shape = shapes[i]
             shape.buildPath()
-            shape.shapePath?.let {
+            shape.shapePath?.let { baseShapePath ->
+                val styles = shape.styles
+                val fillColor = styles?.fill ?: 0x00000000
+                val strokeWidth = styles?.strokeWidth ?: 0f
+                if (fillColor == 0x00000000 && strokeWidth <= 0f) {
+                    return@let
+                }
                 val paint = this.sharedValues.sharedPaint()
                 paint.isAntiAlias = videoItem.antiAlias
-                paint.alpha = (sprite.frameEntity.alpha * 255).toInt()
-                val path = this.sharedValues.sharedPath()
-                path.addPath(this.pathCache.buildPath(shape))
-                val shapeMatrix = this.sharedValues.sharedMatrix2()
-                shape.transform?.let { transform ->
-                    shapeMatrix.postConcat(transform)
-                }
-                shapeMatrix.postConcat(frameMatrix)
-                path.transform(shapeMatrix)
-                shape.styles?.fill?.let { fillColor ->
-                    if (fillColor != 0x00000000) {
-                        paint.style = Paint.Style.FILL
-                        paint.color = fillColor
-                        val alpha = (sprite.frameEntity.alpha * 255).toInt().coerceIn(0, 255)
-                        if (alpha != 255) {
-                            paint.alpha = alpha
-                        }
-                        if (sprite.frameEntity.maskPath !== null) canvas.save()
-                        sprite.frameEntity.maskPath?.let { maskPath ->
-                            val path2 = this.sharedValues.sharedPath2()
-                            maskPath.buildPath(path2)
-                            path2.transform(frameMatrix)
-                            canvas.clipPath(path2)
-                        }
-                        canvas.drawPath(path, paint)
-                        if (sprite.frameEntity.maskPath !== null) canvas.restore()
+                paint.alpha = frameAlpha
+                if (fillColor != 0x00000000) {
+                    paint.style = Paint.Style.FILL
+                    paint.color = fillColor
+                    if (clampedAlpha != 255) {
+                        paint.alpha = clampedAlpha
                     }
+                    canvas.save()
+                    canvas.concat(frameMatrix)
+                    if (maskPath != null) {
+                        canvas.clipPath(maskPath.getPath())
+                    }
+                    shape.transform?.let { canvas.concat(it) }
+                    canvas.drawPath(baseShapePath, paint)
+                    canvas.restore()
                 }
-                shape.styles?.strokeWidth?.let { strokeWidth ->
-                    if (strokeWidth > 0) {
-                        paint.alpha = (sprite.frameEntity.alpha * 255).toInt()
-                        paint.style = Paint.Style.STROKE
-                        shape.styles?.stroke?.let { strokeColor ->
-                            paint.color = strokeColor
-                            val alpha = (sprite.frameEntity.alpha * 255).toInt().coerceIn(0, 255)
-                            if (alpha != 255) {
-                                paint.alpha = alpha
-                            }
+                if (strokeWidth > 0f) {
+                    paint.alpha = frameAlpha
+                    paint.style = Paint.Style.STROKE
+                    styles?.stroke?.let { strokeColor ->
+                        paint.color = strokeColor
+                        if (clampedAlpha != 255) {
+                            paint.alpha = clampedAlpha
                         }
-                        val scale = matrixScale(frameMatrix)
-                        paint.strokeWidth = strokeWidth * scale
-                        shape.styles?.lineCap?.let { lineCap ->
-                            when {
-                                lineCap.equals("butt", ignoreCase = true) -> paint.strokeCap = Paint.Cap.BUTT
-                                lineCap.equals("round", ignoreCase = true) -> paint.strokeCap = Paint.Cap.ROUND
-                                lineCap.equals("square", ignoreCase = true) -> paint.strokeCap = Paint.Cap.SQUARE
-                            }
+                    }
+                    val path = this.sharedValues.sharedPath()
+                    path.set(baseShapePath)
+                    val shapeMatrix = this.sharedValues.sharedMatrix2()
+                    shape.transform?.let { transform ->
+                        shapeMatrix.postConcat(transform)
+                    }
+                    shapeMatrix.postConcat(frameMatrix)
+                    path.transform(shapeMatrix)
+                    val scale = matrixScale(frameMatrix)
+                    paint.strokeWidth = strokeWidth * scale
+                    styles?.lineCap?.let { lineCap ->
+                        when {
+                            lineCap.equals("butt", ignoreCase = true) -> paint.strokeCap = Paint.Cap.BUTT
+                            lineCap.equals("round", ignoreCase = true) -> paint.strokeCap = Paint.Cap.ROUND
+                            lineCap.equals("square", ignoreCase = true) -> paint.strokeCap = Paint.Cap.SQUARE
                         }
-                        shape.styles?.lineJoin?.let { lineJoin ->
-                            when {
-                                lineJoin.equals("miter", ignoreCase = true) -> paint.strokeJoin = Paint.Join.MITER
-                                lineJoin.equals("round", ignoreCase = true) -> paint.strokeJoin = Paint.Join.ROUND
-                                lineJoin.equals("bevel", ignoreCase = true) -> paint.strokeJoin = Paint.Join.BEVEL
-                            }
+                    }
+                    styles?.lineJoin?.let { lineJoin ->
+                        when {
+                            lineJoin.equals("miter", ignoreCase = true) -> paint.strokeJoin = Paint.Join.MITER
+                            lineJoin.equals("round", ignoreCase = true) -> paint.strokeJoin = Paint.Join.ROUND
+                            lineJoin.equals("bevel", ignoreCase = true) -> paint.strokeJoin = Paint.Join.BEVEL
                         }
-                        shape.styles?.miterLimit?.let { miterLimit ->
-                            paint.strokeMiter = miterLimit.toFloat() * scale
-                        }
-                        shape.styles?.lineDash?.let { lineDash ->
-                            if (lineDash.size == 3 && (lineDash[0] > 0 || lineDash[1] > 0)) {
-                                paint.pathEffect = DashPathEffect(
-                                    floatArrayOf(
-                                        (if (lineDash[0] < 1.0f) 1.0f else lineDash[0]) * scale,
-                                        (if (lineDash[1] < 0.1f) 0.1f else lineDash[1]) * scale
-                                    ),
-                                    lineDash[2] * scale
-                                )
-                            }
-                        }
-                        if (sprite.frameEntity.maskPath !== null) canvas.save()
-                        sprite.frameEntity.maskPath?.let { maskPath ->
-                            val path2 = this.sharedValues.sharedPath2()
-                            maskPath.buildPath(path2)
-                            path2.transform(frameMatrix)
-                            canvas.clipPath(path2)
-                        }
+                    }
+                    styles?.miterLimit?.let { miterLimit ->
+                        paint.strokeMiter = miterLimit.toFloat() * scale
+                    }
+                    shape.getDashPathEffect(scale)?.let { dash ->
+                        paint.pathEffect = dash
+                    }
+                    if (maskPath != null) {
+                        canvas.save()
+                        val path2 = this.sharedValues.sharedPath2()
+                        maskPath.buildPath(path2)
+                        path2.transform(frameMatrix)
+                        canvas.clipPath(path2)
                         canvas.drawPath(path, paint)
-                        if (sprite.frameEntity.maskPath !== null) canvas.restore()
+                        canvas.restore()
+                    } else {
+                        canvas.drawPath(path, paint)
                     }
                 }
             }
@@ -433,6 +625,9 @@ internal class SVGACanvasDrawer(videoItem: SVGAVideoEntity, val dynamicItem: SVG
     }
 
     private fun drawDynamic(sprite: SVGADrawerSprite, canvas: Canvas, frameIndex: Int) {
+        if (dynamicItem.dynamicDrawer.isEmpty() && dynamicItem.dynamicDrawerSized.isEmpty()) {
+            return
+        }
         val imageKey = sprite.imageKey ?: return
         dynamicItem.dynamicDrawer[imageKey]?.let {
             val frameMatrix = shareFrameMatrix(sprite.frameEntity.transform)
@@ -461,8 +656,6 @@ internal class SVGACanvasDrawer(videoItem: SVGAVideoEntity, val dynamicItem: SVG
         private val shareMattePaint = Paint().apply {
             xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
         }
-        private var shareMatteCanvas: Canvas? = null
-        private var sharedMatteBitmap: Bitmap? = null
 
         fun sharedPaint(): Paint {
             sharedPaint.reset()
@@ -492,50 +685,6 @@ internal class SVGACanvasDrawer(videoItem: SVGAVideoEntity, val dynamicItem: SVG
         fun shareMattePaint(): Paint {
             return shareMattePaint
         }
-
-        fun sharedMatteBitmap(): Bitmap {
-            return sharedMatteBitmap as Bitmap
-        }
-
-        fun shareMatteCanvas(width: Int, height: Int): Canvas {
-            val targetWidth = width.coerceAtLeast(1)
-            val targetHeight = height.coerceAtLeast(1)
-            val existing = sharedMatteBitmap
-            if (existing == null || existing.isRecycled || existing.width != targetWidth || existing.height != targetHeight) {
-                existing?.recycle()
-                val bitmap = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ALPHA_8)
-                sharedMatteBitmap = bitmap
-                shareMatteCanvas = Canvas(bitmap)
-            }
-            val matteCanvas = shareMatteCanvas!!
-            matteCanvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-            return matteCanvas
-        }
-    }
-
-    class PathCache {
-
-        private var canvasWidth: Int = 0
-        private var canvasHeight: Int = 0
-        private val cache = HashMap<SVGAVideoShapeEntity, Path>()
-
-        fun onSizeChanged(canvas: Canvas) {
-            if (this.canvasWidth != canvas.width || this.canvasHeight != canvas.height) {
-                this.cache.clear()
-            }
-            this.canvasWidth = canvas.width
-            this.canvasHeight = canvas.height
-        }
-
-        fun buildPath(shape: SVGAVideoShapeEntity): Path {
-            if (!this.cache.containsKey(shape)) {
-                val path = Path()
-                shape.shapePath?.let { path.set(it) }
-                this.cache[shape] = path
-            }
-            return this.cache[shape]!!
-        }
-
     }
 
 }

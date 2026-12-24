@@ -21,7 +21,7 @@ import java.net.URL
 open class SVGAImageView @JvmOverloads constructor(
         context: Context,
         attrs: AttributeSet? = null,
-        defStyleAttr: Int = 0
+        defStyleAttr: Int = 0,
 ) : ImageView(context, attrs, defStyleAttr) {
 
     companion object {
@@ -120,7 +120,7 @@ open class SVGAImageView @JvmOverloads constructor(
     }
 
     fun startAnimation() {
-        startAnimation(null, false)
+        startAnimation(null, reverse = false)
     }
 
     fun startAnimation(range: SVGARange?, reverse: Boolean = false) {
@@ -137,7 +137,7 @@ open class SVGAImageView @JvmOverloads constructor(
         }
         setupDrawable()
         mStartFrame = maxOf(0, range?.location ?: 0)
-        val rangeEnd = (range?.location ?: 0).toLong() + (range?.length ?: Int.MAX_VALUE) - 1L
+        val rangeEnd = ((range?.location ?: 0).toLong() + (range?.length ?: Int.MAX_VALUE)) - 1L
         mEndFrame = minOf(videoItem.frames - 1L, rangeEnd).toInt()
         if (mEndFrame < mStartFrame) {
             return
@@ -168,6 +168,7 @@ open class SVGAImageView @JvmOverloads constructor(
         return drawable as? SVGADrawable
     }
 
+    @SuppressLint("DiscouragedPrivateApi", "PrivateApi")
     private fun generateScale(): Double {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val scale = ValueAnimator.getDurationScale().toDouble()
@@ -183,9 +184,11 @@ open class SVGAImageView @JvmOverloads constructor(
                 setMethod.isAccessible = true
                 setMethod.invoke(animatorClass, 1.0f)
                 scale = 1.0
-                LogUtils.info(TAG,
-                        "The animation duration scale has been reset to" +
-                                " 1.0x, because you closed it on developer options.")
+                LogUtils.info(
+                    TAG,
+                    "The animation duration scale has been reset to" +
+                        " 1.0x, because you closed it on developer options.",
+                )
             }
         } catch (_: Exception) {
         }

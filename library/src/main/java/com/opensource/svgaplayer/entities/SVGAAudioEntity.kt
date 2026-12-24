@@ -1,7 +1,7 @@
 package com.opensource.svgaplayer.entities
 
 import com.opensource.svgaplayer.proto.AudioEntity
-import java.io.FileInputStream
+import java.util.concurrent.atomic.AtomicInteger
 
 internal class SVGAAudioEntity {
 
@@ -11,7 +11,9 @@ internal class SVGAAudioEntity {
     val startTime: Int
     val totalTime: Int
     var soundID: Int? = null
+    @Volatile
     var playID: Int? = null
+    val pendingPlayCount = AtomicInteger(0)
 
     constructor(audioItem: AudioEntity) {
         this.audioKey = audioItem.audioKey

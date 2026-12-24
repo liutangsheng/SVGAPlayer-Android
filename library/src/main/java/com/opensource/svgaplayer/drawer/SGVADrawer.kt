@@ -12,42 +12,85 @@ import kotlin.math.max
  * Created by cuiminghui on 2017/3/29.
  */
 
-open internal class SGVADrawer(val videoItem: SVGAVideoEntity) {
+internal open class SGVADrawer(val videoItem: SVGAVideoEntity) {
 
     val scaleInfo = SVGAScaleInfo()
 
     private val spritePool = Pools.SimplePool<SVGADrawerSprite>(max(1, videoItem.spriteList.size))
+    private val frameSprites = ArrayList<SVGADrawerSprite>(max(1, videoItem.spriteList.size))
 
-    inner class SVGADrawerSprite(var _matteKey: String? = null, var _imageKey: String? = null, var _frameEntity: SVGAVideoSpriteFrameEntity? = null) {
-        val matteKey get() = _matteKey
-        val imageKey get() = _imageKey
-        val frameEntity get() = _frameEntity!!
-    }
+    class SVGADrawerSprite(
+        matteKey: String? = null,
+        imageKey: String? = null,
+        bitmapKey: String? = null,
+        isMatte: Boolean = false,
+        frameEntity: SVGAVideoSpriteFrameEntity? = null,
+    ) {
+        var matteKey: String? = matteKey
+            internal set
+        var imageKey: String? = imageKey
+            internal set
+        var bitmapKey: String? = bitmapKey
+            internal set
+        var isMatte: Boolean = isMatte
+            internal set
+        private var rawFrameEntity: SVGAVideoSpriteFrameEntity? = frameEntity
+        val frameEntity get() = rawFrameEntity!!
 
-    internal fun requestFrameSprites(frameIndex: Int): List<SVGADrawerSprite> {
-        return videoItem.spriteList.mapNotNull {
-            if (frameIndex >= 0 && frameIndex < it.frames.size) {
-                it.imageKey?.let { imageKey ->
-                    if (!imageKey.endsWith(".matte") && it.frames[frameIndex].alpha <= 0.0) {
-                        return@mapNotNull null
-                    }
-                    return@mapNotNull (spritePool.acquire() ?: SVGADrawerSprite()).apply {
-                        _matteKey = it.matteKey
-                        _imageKey = it.imageKey
-                        _frameEntity = it.frames[frameIndex]
-                    }
-                }
-            }
-            return@mapNotNull null
+        internal fun reset(
+            matteKey: String?,
+            imageKey: String?,
+            bitmapKey: String?,
+            isMatte: Boolean,
+            frameEntity: SVGAVideoSpriteFrameEntity,
+        ) {
+            this.matteKey = matteKey
+            this.imageKey = imageKey
+            this.bitmapKey = bitmapKey
+            this.isMatte = isMatte
+            this.rawFrameEntity = frameEntity
         }
     }
 
-    internal fun releaseFrameSprites(sprites: List<SVGADrawerSprite>) {
-        sprites.forEach { spritePool.release(it) }
+    internal fun requestFrameSprites(frameIndex: Int): List<SVGADrawerSprite> {
+        frameSprites.clear()
+        val spriteList = videoItem.spriteList
+        if (frameIndex < 0) {
+            return frameSprites
+        }
+        for (i in 0 until spriteList.size) {
+            val sprite = spriteList[i]
+            if ((frameIndex < sprite.frames.size) && (sprite.imageKey != null)) {
+                val frame = sprite.frames[frameIndex]
+                if (!sprite.isMatte && frame.alpha <= 0.0) {
+                    continue
+                }
+                val drawerSprite = (spritePool.acquire() ?: SVGADrawerSprite()).apply {
+                    reset(
+                        matteKey = sprite.matteKey,
+                        imageKey = sprite.imageKey,
+                        bitmapKey = sprite.bitmapKey,
+                        isMatte = sprite.isMatte,
+                        frameEntity = frame,
+                    )
+                }
+                frameSprites.add(drawerSprite)
+            }
+        }
+        return frameSprites
     }
 
-    open fun drawFrame(canvas : Canvas, frameIndex: Int, scaleType: ImageView.ScaleType) {
-        scaleInfo.performScaleType(canvas.width.toFloat(),canvas.height.toFloat(), videoItem.videoSize.width.toFloat(), videoItem.videoSize.height.toFloat(), scaleType)
+    internal fun releaseFrameSprites(sprites: List<SVGADrawerSprite>) {
+        for (i in 0 until sprites.size) {
+            spritePool.release(sprites[i])
+        }
+        if (sprites === frameSprites) {
+            frameSprites.clear()
+        }
+    }
+
+    open fun drawFrame(canvas: Canvas, frameIndex: Int, scaleType: ImageView.ScaleType) {
+        scaleInfo.performScaleType(canvas.width.toFloat(), canvas.height.toFloat(), videoItem.videoSize.width.toFloat(), videoItem.videoSize.height.toFloat(), scaleType)
     }
 
 }

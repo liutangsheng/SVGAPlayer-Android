@@ -1,6 +1,7 @@
 package com.opensource.svgaplayer.entities
 
 import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.Matrix
 import android.graphics.Path
 import android.graphics.RectF
@@ -13,15 +14,13 @@ import java.util.*
  * Created by cuiminghui on 2017/2/22.
  */
 
-val sharedPath = Path()
-
 internal class SVGAVideoShapeEntity {
 
     enum class Type {
-        shape,
-        rect,
-        ellipse,
-        keep
+        SHAPE,
+        RECT,
+        ELLIPSE,
+        KEEP,
     }
 
     class Styles {
@@ -49,7 +48,7 @@ internal class SVGAVideoShapeEntity {
 
     }
 
-    var type = Type.shape
+    var type = Type.SHAPE
         private set
 
     var args: Map<String, Any>? = null
@@ -76,28 +75,36 @@ internal class SVGAVideoShapeEntity {
     }
 
     val isKeep: Boolean
-        get() = type == Type.keep
+        get() = type == Type.KEEP
 
+    @Volatile
     var shapePath: Path? = null
 
+    @Volatile
+    private var cachedShapeBounds: RectF? = null
+
+    private class CachedDash(val scale: Float, val effect: DashPathEffect)
+
+    @Volatile
+    private var cachedDash: CachedDash? = null
+
     private fun parseType(obj: JSONObject) {
-        obj.optString("type")?.let {
-            when {
-                it.equals("shape", ignoreCase = true) -> type = Type.shape
-                it.equals("rect", ignoreCase = true) -> type = Type.rect
-                it.equals("ellipse", ignoreCase = true) -> type = Type.ellipse
-                it.equals("keep", ignoreCase = true) -> type = Type.keep
-            }
+        val typeStr = obj.optString("type")
+        when {
+            typeStr.equals("shape", ignoreCase = true) -> type = Type.SHAPE
+            typeStr.equals("rect", ignoreCase = true) -> type = Type.RECT
+            typeStr.equals("ellipse", ignoreCase = true) -> type = Type.ELLIPSE
+            typeStr.equals("keep", ignoreCase = true) -> type = Type.KEEP
         }
     }
 
     private fun parseType(obj: ShapeEntity) {
         obj.type?.let {
             type = when (it) {
-                ShapeEntity.ShapeType.SHAPE -> Type.shape
-                ShapeEntity.ShapeType.RECT -> Type.rect
-                ShapeEntity.ShapeType.ELLIPSE -> Type.ellipse
-                ShapeEntity.ShapeType.KEEP -> Type.keep
+                ShapeEntity.ShapeType.SHAPE -> Type.SHAPE
+                ShapeEntity.ShapeType.RECT -> Type.RECT
+                ShapeEntity.ShapeType.ELLIPSE -> Type.ELLIPSE
+                ShapeEntity.ShapeType.KEEP -> Type.KEEP
             }
         }
     }
@@ -106,8 +113,8 @@ internal class SVGAVideoShapeEntity {
         val args = HashMap<String, Any>()
         obj.optJSONObject("args")?.let { values ->
             values.keys().forEach { key ->
-                values.get(key)?.let {
-                    args.put(key, it)
+                values.opt(key)?.let { value ->
+                    args[key] = value
                 }
             }
             this.args = args
@@ -116,21 +123,21 @@ internal class SVGAVideoShapeEntity {
 
     private fun parseArgs(obj: ShapeEntity) {
         val args = HashMap<String, Any>()
-        obj.shape?.let {
-            it.d?.let { args.put("d", it) }
+        obj.shape?.let { shape ->
+            shape.d?.let { args["d"] = it }
         }
-        obj.ellipse?.let {
-            args.put("x", it.x ?: 0.0f)
-            args.put("y", it.y ?: 0.0f)
-            args.put("radiusX", it.radiusX ?: 0.0f)
-            args.put("radiusY", it.radiusY ?: 0.0f)
+        obj.ellipse?.let { ellipse ->
+            args["x"] = ellipse.x ?: 0.0f
+            args["y"] = ellipse.y ?: 0.0f
+            args["radiusX"] = ellipse.radiusX ?: 0.0f
+            args["radiusY"] = ellipse.radiusY ?: 0.0f
         }
-        obj.rect?.let {
-            args.put("x", it.x ?: 0.0f)
-            args.put("y", it.y ?: 0.0f)
-            args.put("width", it.width ?: 0.0f)
-            args.put("height", it.height ?: 0.0f)
-            args.put("cornerRadius", it.cornerRadius ?: 0.0f)
+        obj.rect?.let { rect ->
+            args["x"] = rect.x ?: 0.0f
+            args["y"] = rect.y ?: 0.0f
+            args["width"] = rect.width ?: 0.0f
+            args["height"] = rect.height ?: 0.0f
+            args["cornerRadius"] = rect.cornerRadius ?: 0.0f
         }
         this.args = args
     }
@@ -138,9 +145,9 @@ internal class SVGAVideoShapeEntity {
     // 检查色域范围是否是 [0f, 1f]，或者是 [0f, 255f]
     private fun checkValueRange(obj: JSONArray): Float {
         return if (
-                obj.optDouble(0) <= 1 &&
-                obj.optDouble(1) <= 1 &&
-                obj.optDouble(2) <= 1
+            (obj.optDouble(0) <= 1) &&
+            (obj.optDouble(1) <= 1) &&
+            (obj.optDouble(2) <= 1)
         ) {
             255f
         } else {
@@ -158,40 +165,40 @@ internal class SVGAVideoShapeEntity {
     }
 
     private fun parseStyles(obj: JSONObject) {
-        obj.optJSONObject("styles")?.let {
+        obj.optJSONObject("styles")?.let { stylesObj ->
             val styles = Styles()
-            it.optJSONArray("fill")?.let {
-                if (it.length() == 4) {
-                    val mulValue = checkValueRange(it)
-                    val alphaRangeValue = checkAlphaValueRange(it)
+            stylesObj.optJSONArray("fill")?.let { fill ->
+                if (fill.length() == 4) {
+                    val mulValue = checkValueRange(fill)
+                    val alphaRangeValue = checkAlphaValueRange(fill)
                     styles.fill = Color.argb(
-                            (it.optDouble(3) * alphaRangeValue).toInt(),
-                            (it.optDouble(0) * mulValue).toInt(),
-                            (it.optDouble(1) * mulValue).toInt(),
-                            (it.optDouble(2) * mulValue).toInt()
+                        (fill.optDouble(3) * alphaRangeValue).toInt(),
+                        (fill.optDouble(0) * mulValue).toInt(),
+                        (fill.optDouble(1) * mulValue).toInt(),
+                        (fill.optDouble(2) * mulValue).toInt(),
                     )
                 }
             }
-            it.optJSONArray("stroke")?.let {
-                if (it.length() == 4) {
-                    val mulValue = checkValueRange(it)
-                    val alphaRangeValue = checkAlphaValueRange(it)
+            stylesObj.optJSONArray("stroke")?.let { stroke ->
+                if (stroke.length() == 4) {
+                    val mulValue = checkValueRange(stroke)
+                    val alphaRangeValue = checkAlphaValueRange(stroke)
                     styles.stroke = Color.argb(
-                            (it.optDouble(3) * alphaRangeValue).toInt(),
-                            (it.optDouble(0) * mulValue).toInt(),
-                            (it.optDouble(1) * mulValue).toInt(),
-                            (it.optDouble(2) * mulValue).toInt()
+                        (stroke.optDouble(3) * alphaRangeValue).toInt(),
+                        (stroke.optDouble(0) * mulValue).toInt(),
+                        (stroke.optDouble(1) * mulValue).toInt(),
+                        (stroke.optDouble(2) * mulValue).toInt(),
                     )
                 }
             }
-            styles.strokeWidth = it.optDouble("strokeWidth", 0.0).toFloat()
-            styles.lineCap = it.optString("lineCap", "butt")
-            styles.lineJoin = it.optString("lineJoin", "miter")
-            styles.miterLimit = it.optInt("miterLimit", 0)
-            it.optJSONArray("lineDash")?.let {
-                styles.lineDash = FloatArray(it.length())
-                for (i in 0 until it.length()) {
-                    styles.lineDash[i] = it.optDouble(i, 0.0).toFloat()
+            styles.strokeWidth = stylesObj.optDouble("strokeWidth", 0.0).toFloat()
+            styles.lineCap = stylesObj.optString("lineCap", "butt")
+            styles.lineJoin = stylesObj.optString("lineJoin", "miter")
+            styles.miterLimit = stylesObj.optInt("miterLimit", 0)
+            stylesObj.optJSONArray("lineDash")?.let { lineDash ->
+                styles.lineDash = FloatArray(lineDash.length())
+                for (i in 0 until lineDash.length()) {
+                    styles.lineDash[i] = lineDash.optDouble(i, 0.0).toFloat()
                 }
             }
             this.styles = styles
@@ -201,9 +208,9 @@ internal class SVGAVideoShapeEntity {
     // 检查色域范围是否是 [0f, 1f]，或者是 [0f, 255f]
     private fun checkValueRange(color: ShapeEntity.ShapeStyle.RGBAColor): Float {
         return if (
-                (color.r ?: 0f) <= 1 &&
-                (color.g ?: 0f) <= 1 &&
-                (color.b ?: 0f) <= 1
+            ((color.r ?: 0f) <= 1) &&
+            ((color.g ?: 0f) <= 1) &&
+            ((color.b ?: 0f) <= 1)
         ) {
             255f
         } else {
@@ -221,49 +228,48 @@ internal class SVGAVideoShapeEntity {
     }
 
     private fun parseStyles(obj: ShapeEntity) {
-        obj.styles?.let {
+        obj.styles?.let { shapeStyles ->
             val styles = Styles()
-            it.fill?.let {
-                val mulValue = checkValueRange(it)
-                val alphaRangeValue = checkAlphaValueRange(it)
+            shapeStyles.fill?.let { fill ->
+                val mulValue = checkValueRange(fill)
+                val alphaRangeValue = checkAlphaValueRange(fill)
                 styles.fill = Color.argb(
-                        ((it.a ?: 0f) * alphaRangeValue).toInt(),
-                        ((it.r ?: 0f) * mulValue).toInt(),
-                        ((it.g ?: 0f) * mulValue).toInt(),
-                        ((it.b ?: 0f) * mulValue).toInt()
+                    ((fill.a ?: 0f) * alphaRangeValue).toInt(),
+                    ((fill.r ?: 0f) * mulValue).toInt(),
+                    ((fill.g ?: 0f) * mulValue).toInt(),
+                    ((fill.b ?: 0f) * mulValue).toInt(),
                 )
             }
-            it.stroke?.let {
-                val mulValue = checkValueRange(it)
-                val alphaRangeValue = checkAlphaValueRange(it)
+            shapeStyles.stroke?.let { stroke ->
+                val mulValue = checkValueRange(stroke)
+                val alphaRangeValue = checkAlphaValueRange(stroke)
                 styles.stroke = Color.argb(
-                        ((it.a ?: 0f) * alphaRangeValue).toInt(),
-                        ((it.r ?: 0f) * mulValue).toInt(),
-                        ((it.g ?: 0f) * mulValue).toInt(),
-                        ((it.b ?: 0f) * mulValue).toInt()
+                    ((stroke.a ?: 0f) * alphaRangeValue).toInt(),
+                    ((stroke.r ?: 0f) * mulValue).toInt(),
+                    ((stroke.g ?: 0f) * mulValue).toInt(),
+                    ((stroke.b ?: 0f) * mulValue).toInt(),
                 )
-
             }
-            styles.strokeWidth = it.strokeWidth ?: 0.0f
-            it.lineCap?.let {
-                when (it) {
+            styles.strokeWidth = shapeStyles.strokeWidth ?: 0.0f
+            shapeStyles.lineCap?.let { lineCap ->
+                when (lineCap) {
                     ShapeEntity.ShapeStyle.LineCap.LineCap_BUTT -> styles.lineCap = "butt"
                     ShapeEntity.ShapeStyle.LineCap.LineCap_ROUND -> styles.lineCap = "round"
                     ShapeEntity.ShapeStyle.LineCap.LineCap_SQUARE -> styles.lineCap = "square"
                 }
             }
-            it.lineJoin?.let {
-                when (it) {
+            shapeStyles.lineJoin?.let { lineJoin ->
+                when (lineJoin) {
                     ShapeEntity.ShapeStyle.LineJoin.LineJoin_BEVEL -> styles.lineJoin = "bevel"
                     ShapeEntity.ShapeStyle.LineJoin.LineJoin_MITER -> styles.lineJoin = "miter"
                     ShapeEntity.ShapeStyle.LineJoin.LineJoin_ROUND -> styles.lineJoin = "round"
                 }
             }
-            styles.miterLimit = (it.miterLimit ?: 0.0f).toInt()
-            styles.lineDash = kotlin.FloatArray(3)
-            it.lineDashI?.let { styles.lineDash[0] = it }
-            it.lineDashII?.let { styles.lineDash[1] = it }
-            it.lineDashIII?.let { styles.lineDash[2] = it }
+            styles.miterLimit = (shapeStyles.miterLimit ?: 0.0f).toInt()
+            styles.lineDash = FloatArray(3)
+            shapeStyles.lineDashI?.let { styles.lineDash[0] = it }
+            shapeStyles.lineDashII?.let { styles.lineDash[1] = it }
+            shapeStyles.lineDashIII?.let { styles.lineDash[2] = it }
             this.styles = styles
         }
     }
@@ -321,12 +327,12 @@ internal class SVGAVideoShapeEntity {
         if (this.shapePath != null) {
             return
         }
-        sharedPath.reset()
-        if (this.type == Type.shape) {
+        val builtPath = Path()
+        if (this.type == Type.SHAPE) {
             (this.args?.get("d") as? String)?.let {
-                SVGAPathEntity(it).buildPath(sharedPath)
+                SVGAPathEntity(it).buildPath(builtPath)
             }
-        } else if (this.type == Type.ellipse) {
+        } else if (this.type == Type.ELLIPSE) {
             val xv = this.args?.get("x") as? Number ?: return
             val yv = this.args?.get("y") as? Number ?: return
             val rxv = this.args?.get("radiusX") as? Number ?: return
@@ -335,8 +341,8 @@ internal class SVGAVideoShapeEntity {
             val y = yv.toFloat()
             val rx = rxv.toFloat()
             val ry = ryv.toFloat()
-            sharedPath.addOval(RectF(x - rx, y - ry, x + rx, y + ry), Path.Direction.CW)
-        } else if (this.type == Type.rect) {
+            builtPath.addOval(x - rx, y - ry, x + rx, y + ry, Path.Direction.CW)
+        } else if (this.type == Type.RECT) {
             val xv = this.args?.get("x") as? Number ?: return
             val yv = this.args?.get("y") as? Number ?: return
             val wv = this.args?.get("width") as? Number ?: return
@@ -347,10 +353,46 @@ internal class SVGAVideoShapeEntity {
             val width = wv.toFloat()
             val height = hv.toFloat()
             val cornerRadius = crv.toFloat()
-            sharedPath.addRoundRect(RectF(x, y, x + width, y + height), cornerRadius, cornerRadius, Path.Direction.CW)
+            if (cornerRadius <= 0f) {
+                builtPath.addRect(x, y, x + width, y + height, Path.Direction.CW)
+            } else {
+                builtPath.addRoundRect(x, y, x + width, y + height, cornerRadius, cornerRadius, Path.Direction.CW)
+            }
         }
-        this.shapePath = Path()
-        this.shapePath?.set(sharedPath)
+        this.shapePath = builtPath
+    }
+
+    internal fun getShapeBounds(): RectF? {
+        cachedShapeBounds?.let { return it }
+        buildPath()
+        val path = shapePath ?: return null
+        val bounds = RectF()
+        path.computeBounds(bounds, true)
+        cachedShapeBounds = bounds
+        return bounds
+    }
+
+    internal fun getDashPathEffect(scale: Float): DashPathEffect? {
+        if (scale <= 0f || !scale.isFinite()) {
+            return null
+        }
+        val lineDash = styles?.lineDash ?: return null
+        if (lineDash.size != 3 || (lineDash[0] <= 0f && lineDash[1] <= 0f)) {
+            return null
+        }
+        val cached = cachedDash
+        if (cached != null && cached.scale == scale) {
+            return cached.effect
+        }
+        val dash = DashPathEffect(
+            floatArrayOf(
+                (if (lineDash[0] < 1.0f) 1.0f else lineDash[0]) * scale,
+                (if (lineDash[1] < 0.1f) 0.1f else lineDash[1]) * scale,
+            ),
+            lineDash[2] * scale,
+        )
+        cachedDash = CachedDash(scale, dash)
+        return dash
     }
 
 }

@@ -15,7 +15,7 @@ internal abstract class SVGABitmapDecoder<T> {
     fun decodeBitmapFrom(data: T, reqWidth: Int, reqHeight: Int): Bitmap? {
         return BitmapFactory.Options().run {
             // 如果期望的宽高是合法的, 则开启检测尺寸模式
-            inJustDecodeBounds = (reqWidth > 0 && reqHeight > 0)
+            inJustDecodeBounds = (reqWidth > 0) && (reqHeight > 0)
             inPreferredConfig = Bitmap.Config.RGB_565
 
             val bitmap = onDecode(data, this)

@@ -76,7 +76,7 @@ object SVGACache {
     }
 
     fun isInitialized(): Boolean {
-        return "/" != cacheDir && File(cacheDir).exists()
+        return ("/" != cacheDir) && File(cacheDir).exists()
     }
 
     fun isDefaultCache(): Boolean = type == Type.DEFAULT
@@ -85,9 +85,7 @@ object SVGACache {
         return if (isDefaultCache()) {
             buildCacheDir(cacheKey)
         } else {
-            buildSvgaFile(
-                    cacheKey
-            )
+            buildSvgaFile(cacheKey)
         }.exists()
     }
 

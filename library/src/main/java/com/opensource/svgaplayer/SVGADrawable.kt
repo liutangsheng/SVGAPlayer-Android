@@ -44,7 +44,10 @@ class SVGADrawable(val videoItem: SVGAVideoEntity, val dynamicItem: SVGADynamicE
 
     }
 
-    @Deprecated("Deprecated in Java")
+    @Deprecated(
+        "Deprecated in Java",
+        ReplaceWith("PixelFormat.TRANSPARENT", "android.graphics.PixelFormat"),
+    )
     override fun getOpacity(): Int {
         return PixelFormat.TRANSPARENT
     }
@@ -54,52 +57,62 @@ class SVGADrawable(val videoItem: SVGAVideoEntity, val dynamicItem: SVGADynamicE
     }
 
     fun resume() {
-        videoItem.audioList.forEach { audio ->
-            audio.playID?.let {
-                if (SVGASoundManager.isInit()){
-                    SVGASoundManager.resume(it)
-                }else{
-                    videoItem.soundPool?.resume(it)
+        val audios = videoItem.audioList
+        if (audios.isEmpty()) return
+        val pool = videoItem.soundPool
+        SVGASoundManager.audioExecutor.execute {
+            val useSoundManager = (pool == null) && SVGASoundManager.isInit()
+            audios.forEach { audio ->
+                audio.playID?.let {
+                    if (useSoundManager) {
+                        SVGASoundManager.resume(it)
+                    } else {
+                        pool?.resume(it)
+                    }
                 }
             }
         }
     }
 
     fun pause() {
-        videoItem.audioList.forEach { audio ->
-            audio.playID?.let {
-                if (SVGASoundManager.isInit()){
-                    SVGASoundManager.pause(it)
-                }else{
-                    videoItem.soundPool?.pause(it)
+        val audios = videoItem.audioList
+        if (audios.isEmpty()) return
+        val pool = videoItem.soundPool
+        SVGASoundManager.audioExecutor.execute {
+            val useSoundManager = (pool == null) && SVGASoundManager.isInit()
+            audios.forEach { audio ->
+                audio.playID?.let {
+                    if (useSoundManager) {
+                        SVGASoundManager.pause(it)
+                    } else {
+                        pool?.pause(it)
+                    }
                 }
             }
         }
     }
 
     fun stop() {
-        videoItem.audioList.forEach { audio ->
-            audio.playID?.let {
-                if (SVGASoundManager.isInit()){
-                    SVGASoundManager.stop(it)
-                }else{
-                    videoItem.soundPool?.stop(it)
+        videoItem.audioGeneration.incrementAndGet()
+        val audios = videoItem.audioList
+        if (audios.isEmpty()) return
+        val pool = videoItem.soundPool
+        SVGASoundManager.audioExecutor.execute {
+            val useSoundManager = (pool == null) && SVGASoundManager.isInit()
+            audios.forEach { audio ->
+                audio.playID?.let {
+                    if (useSoundManager) {
+                        SVGASoundManager.stop(it)
+                    } else {
+                        pool?.stop(it)
+                    }
+                    audio.playID = null
                 }
             }
         }
     }
 
     fun clear() {
-        videoItem.audioList.forEach { audio ->
-            audio.playID?.let {
-                if (SVGASoundManager.isInit()){
-                    SVGASoundManager.stop(it)
-                }else{
-                    videoItem.soundPool?.stop(it)
-                }
-            }
-            audio.playID = null
-        }
         videoItem.clear()
     }
 }

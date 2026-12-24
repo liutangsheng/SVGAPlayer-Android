@@ -6,11 +6,14 @@ package com.opensource.svgaplayer
  * Created on 2/24/21.
  */
 import android.media.AudioAttributes
-import android.media.AudioManager
 import android.media.SoundPool
-import android.os.Build
 import com.opensource.svgaplayer.utils.log.LogUtils
 import java.io.FileDescriptor
+import java.util.Collections
+import java.util.IdentityHashMap
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 /**
  * Author : llk
@@ -27,13 +30,19 @@ object SVGASoundManager {
 
     private val TAG = SVGASoundManager::class.java.simpleName
 
+    @Volatile
     private var soundPool: SoundPool? = null
 
-    private val soundCallBackMap: MutableMap<Int, SVGASoundCallBack> = mutableMapOf()
+    private val soundCallBackMap: ConcurrentHashMap<Int, SVGASoundCallBack> = ConcurrentHashMap()
+
+    internal val audioExecutor: ExecutorService = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "SVGA-Audio").apply { isDaemon = true }
+    }
 
     /**
      * 音量设置，范围在 [0, 1] 之间
      */
+    @Volatile
     private var volume: Float = 1f
 
     /**
@@ -86,26 +95,32 @@ object SVGASoundManager {
             return
         }
 
-        if (volume < 0f || volume > 1f) {
+        if (volume !in 0f..1f) {
             LogUtils.error(TAG, "The volume level is in the range of 0 to 1 ")
             return
         }
 
         if (entity == null) {
             this.volume = volume
-            val iterator = soundCallBackMap.entries.iterator()
-            while (iterator.hasNext()) {
-                val e = iterator.next()
-                e.value.onVolumeChange(volume)
+            val notified = Collections.newSetFromMap(IdentityHashMap<SVGASoundCallBack, Boolean>())
+            for (callback in soundCallBackMap.values) {
+                if (notified.add(callback)) {
+                    callback.onVolumeChange(volume)
+                }
             }
             return
         }
 
-        val soundPool = soundPool ?: return
+        entity.audioVolume = volume
+        val pool = soundPool ?: return
+        val audios = entity.audioList
+        if (audios.isEmpty()) return
 
-        entity.audioList.forEach { audio ->
-            val streamId = audio.playID ?: return
-            soundPool.setVolume(streamId, volume, volume)
+        audioExecutor.execute {
+            for (audio in audios) {
+                val streamId = audio.playID ?: continue
+                pool.setVolume(streamId, volume, volume)
+            }
         }
     }
 
@@ -126,22 +141,22 @@ object SVGASoundManager {
         return isInit
     }
 
-    private fun getSoundPool(maxStreams: Int) = if (Build.VERSION.SDK_INT >= 21) {
+    private fun getSoundPool(maxStreams: Int): SoundPool {
         val attributes = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .build()
-        SoundPool.Builder().setAudioAttributes(attributes)
-                .setMaxStreams(maxStreams)
-                .build()
-    } else {
-        SoundPool(maxStreams, AudioManager.STREAM_MUSIC, 0)
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .build()
+        return SoundPool.Builder().setAudioAttributes(attributes)
+            .setMaxStreams(maxStreams)
+            .build()
     }
 
-    internal fun load(callBack: SVGASoundCallBack?,
-                      fd: FileDescriptor?,
-                      offset: Long,
-                      length: Long,
-                      priority: Int): Int {
+    internal fun load(
+        callBack: SVGASoundCallBack?,
+        fd: FileDescriptor?,
+        offset: Long,
+        length: Long,
+        priority: Int,
+    ): Int {
         if (!checkInit()) return -1
 
         val soundId = soundPool!!.load(fd, offset, length, priority)
@@ -164,11 +179,12 @@ object SVGASoundManager {
         soundCallBackMap.remove(soundId)
     }
 
-    internal fun play(soundId: Int): Int {
+    internal fun play(soundId: Int, customVolume: Float? = null): Int {
         if (!checkInit()) return -1
 
+        val playVolume = customVolume ?: volume
         LogUtils.debug(TAG, "play soundId=$soundId")
-        return soundPool!!.play(soundId, volume, volume, 1, 0, 1.0f)
+        return soundPool!!.play(soundId, playVolume, playVolume, 1, 0, 1.0f)
     }
 
     internal fun stop(soundId: Int) {
@@ -181,7 +197,7 @@ object SVGASoundManager {
     internal fun resume(soundId: Int) {
         if (!checkInit()) return
 
-        LogUtils.debug(TAG, "stop soundId=$soundId")
+        LogUtils.debug(TAG, "resume soundId=$soundId")
         soundPool!!.resume(soundId)
     }
 

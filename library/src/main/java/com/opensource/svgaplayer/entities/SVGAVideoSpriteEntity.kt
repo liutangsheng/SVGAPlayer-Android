@@ -12,23 +12,33 @@ internal class SVGAVideoSpriteEntity {
 
     val matteKey: String?
 
+    val isMatte: Boolean
+
+    val bitmapKey: String?
+
     val frames: List<SVGAVideoSpriteFrameEntity>
 
-    constructor(obj: JSONObject) {
+    internal constructor(obj: JSONObject, clipPathCache: MutableMap<String, SVGAPathEntity> = HashMap()) {
         this.imageKey = obj.optString("imageKey")
         this.matteKey = obj.optString("matteKey")
+        this.isMatte = this.imageKey?.endsWith(".matte") == true
+        this.bitmapKey = this.imageKey?.let { key ->
+            if (this.isMatte) key.substring(0, key.length - 6) else key
+        }
         val mutableFrames: MutableList<SVGAVideoSpriteFrameEntity> = mutableListOf()
         obj.optJSONArray("frames")?.let {
+            var lastFrame: SVGAVideoSpriteFrameEntity? = null
             for (i in 0 until it.length()) {
-                it.optJSONObject(i)?.let {
-                    val frameItem = SVGAVideoSpriteFrameEntity(it)
+                it.optJSONObject(i)?.let { frameObj ->
+                    val frameItem = SVGAVideoSpriteFrameEntity(frameObj, clipPathCache)
                     if (frameItem.shapes.isNotEmpty()) {
-                        frameItem.shapes.first().let {
-                            if (it.isKeep && mutableFrames.size > 0) {
-                                frameItem.shapes = mutableFrames.last().shapes
+                        frameItem.shapes.first().let { shape ->
+                            if (shape.isKeep && (lastFrame != null)) {
+                                frameItem.shapes = lastFrame!!.shapes
                             }
                         }
                     }
+                    lastFrame = frameItem
                     mutableFrames.add(frameItem)
                 }
             }
@@ -36,17 +46,21 @@ internal class SVGAVideoSpriteEntity {
         frames = mutableFrames.toList()
     }
 
-    constructor(obj: SpriteEntity) {
+    internal constructor(obj: SpriteEntity, clipPathCache: MutableMap<String, SVGAPathEntity> = HashMap()) {
         this.imageKey = obj.imageKey
         this.matteKey = obj.matteKey
+        this.isMatte = this.imageKey?.endsWith(".matte") == true
+        this.bitmapKey = this.imageKey?.let { key ->
+            if (this.isMatte) key.substring(0, key.length - 6) else key
+        }
         var lastFrame: SVGAVideoSpriteFrameEntity? = null
         frames = obj.frames?.map {
-            val frameItem = SVGAVideoSpriteFrameEntity(it)
+            val frameItem = SVGAVideoSpriteFrameEntity(it, clipPathCache)
             if (frameItem.shapes.isNotEmpty()) {
-                frameItem.shapes.first().let {
-                    if (it.isKeep) {
-                        lastFrame?.let {
-                            frameItem.shapes = it.shapes
+                frameItem.shapes.first().let { shape ->
+                    if (shape.isKeep) {
+                        lastFrame?.let { prev ->
+                            frameItem.shapes = prev.shapes
                         }
                     }
                 }
@@ -54,7 +68,6 @@ internal class SVGAVideoSpriteEntity {
             lastFrame = frameItem
             return@map frameItem
         } ?: listOf()
-
     }
 
 }

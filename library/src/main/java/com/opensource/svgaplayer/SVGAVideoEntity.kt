@@ -6,6 +6,7 @@ import android.media.SoundPool
 import com.opensource.svgaplayer.bitmap.SVGABitmapByteArrayDecoder
 import com.opensource.svgaplayer.bitmap.SVGABitmapFileDecoder
 import com.opensource.svgaplayer.entities.SVGAAudioEntity
+import com.opensource.svgaplayer.entities.SVGAPathEntity
 import com.opensource.svgaplayer.entities.SVGAVideoSpriteEntity
 import com.opensource.svgaplayer.proto.AudioEntity
 import com.opensource.svgaplayer.proto.MovieEntity
@@ -17,6 +18,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.*
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.collections.ArrayList
 
 /**
@@ -24,7 +26,9 @@ import kotlin.collections.ArrayList
  */
 class SVGAVideoEntity {
 
-    private val TAG = "SVGAVideoEntity"
+    companion object {
+        private const val TAG = "SVGAVideoEntity"
+    }
 
     var antiAlias = true
     var movieItem: MovieEntity? = null
@@ -39,7 +43,12 @@ class SVGAVideoEntity {
         private set
 
     internal var spriteList: List<SVGAVideoSpriteEntity> = emptyList()
+    internal var hasMatteLayer: Boolean = false
+        private set
     internal var audioList: List<SVGAAudioEntity> = emptyList()
+    internal val audioGeneration = AtomicInteger(0)
+    @Volatile
+    internal var audioVolume: Float? = null
     internal var soundPool: SoundPool? = null
     private var soundCallback: SVGASoundManager.SVGASoundCallBack? = null
     internal var imageMap = HashMap<String, Bitmap>()
@@ -152,7 +161,7 @@ class SVGAVideoEntity {
             if (byteArray.size < 4) {
                 return@forEach
             }
-            if (byteArray[0].toInt() == 73 && byteArray[1].toInt() == 68 && byteArray[2].toInt() == 51) {
+            if ((byteArray[0].toInt() == 73) && (byteArray[1].toInt() == 68) && (byteArray[2].toInt() == 51)) {
                 return@forEach
             }
             val filePath = generateBitmapFilePath(value.utf8(), key)
@@ -169,20 +178,24 @@ class SVGAVideoEntity {
 
     private fun resetSprites(json: JSONObject) {
         val mutableList: MutableList<SVGAVideoSpriteEntity> = mutableListOf()
+        val clipPathCache = HashMap<String, SVGAPathEntity>()
         json.optJSONArray("sprites")?.let { item ->
             for (i in 0 until item.length()) {
                 item.optJSONObject(i)?.let { entryJson ->
-                    mutableList.add(SVGAVideoSpriteEntity(entryJson))
+                    mutableList.add(SVGAVideoSpriteEntity(entryJson, clipPathCache))
                 }
             }
         }
         spriteList = mutableList.toList()
+        hasMatteLayer = spriteList.any { it.isMatte }
     }
 
     private fun resetSprites(entity: MovieEntity) {
+        val clipPathCache = HashMap<String, SVGAPathEntity>()
         spriteList = entity.sprites?.map {
-            return@map SVGAVideoSpriteEntity(it)
+            return@map SVGAVideoSpriteEntity(it, clipPathCache)
         } ?: listOf()
+        hasMatteLayer = spriteList.any { it.isMatte }
     }
 
     private fun setupAudios(entity: MovieEntity, completionBlock: () -> Unit) {
@@ -214,8 +227,8 @@ class SVGAVideoEntity {
         // 直接回调文件,后续播放都不走
         mPlayCallback?.let {
             val fileList: MutableList<File> = ArrayList()
-            audiosFileMap.forEach { entity ->
-                fileList.add(entity.value)
+            audiosFileMap.forEach { (_, file) ->
+                fileList.add(file)
             }
             it.onPlay(fileList)
             mCallback()
@@ -227,11 +240,13 @@ class SVGAVideoEntity {
                 val length = it.available().toDouble()
                 val offset = ((startTime / totalTime) * length).toLong()
                 if (SVGASoundManager.isInit()) {
-                    item.soundID = SVGASoundManager.load(soundCallback,
-                            it.fd,
-                            offset,
-                            length.toLong(),
-                            1)
+                    item.soundID = SVGASoundManager.load(
+                        soundCallback,
+                        it.fd,
+                        offset,
+                        length.toLong(),
+                        1,
+                    )
                 } else {
                     item.soundID = soundPool?.load(it.fd, offset, length.toLong(), 1)
                 }
@@ -324,17 +339,35 @@ class SVGAVideoEntity {
     }
 
     fun clear() {
-        if (SVGASoundManager.isInit()) {
-            this.audioList.forEach {
-                it.soundID?.let { id -> SVGASoundManager.unload(id) }
-            }
-            soundCallback = null
-        }
-        soundPool?.release()
+        audioGeneration.incrementAndGet()
+        val audiosToClear = this.audioList
+        val poolToRelease = this.soundPool
+        audioVolume = null
+        soundCallback = null
         soundPool = null
         audioList = emptyList()
         spriteList = emptyList()
+        hasMatteLayer = false
         imageMap.clear()
+        if (audiosToClear.isNotEmpty() || poolToRelease != null) {
+            SVGASoundManager.audioExecutor.execute {
+                val useSoundManager = poolToRelease == null && SVGASoundManager.isInit()
+                audiosToClear.forEach { audio ->
+                    audio.playID?.let { playId ->
+                        if (useSoundManager) {
+                            SVGASoundManager.stop(playId)
+                        } else {
+                            poolToRelease?.stop(playId)
+                        }
+                        audio.playID = null
+                    }
+                    if (useSoundManager) {
+                        audio.soundID?.let { id -> SVGASoundManager.unload(id) }
+                    }
+                }
+                poolToRelease?.release()
+            }
+        }
     }
 }
 

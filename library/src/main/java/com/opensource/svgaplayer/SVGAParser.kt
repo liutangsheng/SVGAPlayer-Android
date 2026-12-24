@@ -1,5 +1,6 @@
 package com.opensource.svgaplayer
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.net.http.HttpResponseCache
 import android.os.Handler
@@ -56,16 +57,16 @@ class SVGAParser(context: Context?) {
             threadPoolExecutor.execute {
                 try {
                     LogUtils.info(TAG, "================ svga file download start ================")
-                    if (HttpResponseCache.getInstalled() == null && !noCache) {
+                    if ((HttpResponseCache.getInstalled() == null) && !noCache) {
                         LogUtils.error(TAG, "SVGAParser can not handle cache before install HttpResponseCache. see https://github.com/yyued/SVGAPlayer-Android#cache")
                         LogUtils.error(TAG, "在配置 HttpResponseCache 前 SVGAParser 无法缓存. 查看 https://github.com/yyued/SVGAPlayer-Android#cache ")
                     }
-                    (url.openConnection() as? HttpURLConnection)?.let {
-                        it.connectTimeout = 20 * 1000
-                        it.requestMethod = "GET"
-                        it.setRequestProperty("Connection", "close")
-                        it.connect()
-                        it.inputStream.use { inputStream ->
+                    (url.openConnection() as? HttpURLConnection)?.let { connection ->
+                        connection.connectTimeout = 20 * 1000
+                        connection.requestMethod = "GET"
+                        connection.setRequestProperty("Connection", "close")
+                        connection.connect()
+                        connection.inputStream.use { inputStream ->
                             ByteArrayOutputStream().use { outputStream ->
                                 val buffer = ByteArray(4096)
                                 var count: Int
@@ -84,9 +85,9 @@ class SVGAParser(context: Context?) {
                                     LogUtils.warn(TAG, "================ svga file download canceled ================")
                                     return@execute
                                 }
-                                ByteArrayInputStream(outputStream.toByteArray()).use {
+                                ByteArrayInputStream(outputStream.toByteArray()).use { bais ->
                                     LogUtils.info(TAG, "================ svga file download complete ================")
-                                    complete(it)
+                                    complete(bais)
                                 }
                             }
                         }
@@ -109,6 +110,8 @@ class SVGAParser(context: Context?) {
 
         private val mainHandler = Handler(Looper.getMainLooper())
         private val threadNum = AtomicInteger(0)
+        // mContext only ever stores applicationContext via init(context).
+        @SuppressLint("StaticFieldLeak")
         private var mShareParser = SVGAParser(null)
 
         internal var threadPoolExecutor = Executors.newCachedThreadPool { r ->
@@ -137,7 +140,7 @@ class SVGAParser(context: Context?) {
     fun decodeFromAssets(
             name: String,
             callback: ParseCompletion?,
-            playCallback: PlayCallback? = null
+            playCallback: PlayCallback? = null,
     ) {
         if (mContext == null) {
             LogUtils.error(TAG, "在配置 SVGAParser context 前, 无法解析 SVGA 文件。")
@@ -151,9 +154,9 @@ class SVGAParser(context: Context?) {
                             it,
                             SVGACache.buildCacheKey("file:///assets/$name"),
                             callback,
-                            true,
+                            closeInputStream = true,
                             playCallback,
-                            alias = name
+                            alias = name,
                     )
                 }
             } catch (e: Exception) {
@@ -187,22 +190,25 @@ class SVGAParser(context: Context?) {
             null
         } else {
             LogUtils.info(TAG, "no cached, prepare to download")
-            fileDownloader.resume(url, { inputStream ->
-                this.decodeFromInputStream(
-                    inputStream,
-                    cacheKey,
-                    callback,
-                    false,
-                    playCallback,
-                    alias = urlPath
-                )
-            }, { error ->
+            fileDownloader.resume(
+                url,
+                { inputStream ->
+                    this.decodeFromInputStream(
+                        inputStream,
+                        cacheKey,
+                        callback,
+                        closeInputStream = false,
+                        playCallback,
+                        alias = urlPath,
+                    )
+                },
+            ) { error ->
                 LogUtils.error(
                     TAG,
-                    "================ svga file: $url download fail ================"
+                    "================ svga file: $url download fail ================",
                 )
                 this.invokeErrorCallback(error, callback, alias = urlPath)
-            })
+            }
         }
     }
 

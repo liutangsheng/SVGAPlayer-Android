@@ -37,17 +37,18 @@ public class AnimationFromAssetsActivity extends Activity {
         });
         SVGALogger.INSTANCE.setLogEnabled(true);
         SVGASoundManager.INSTANCE.init();
+        SVGAParser.Companion.shareParser().init(this);
         loadAnimation();
         setContentView(animationView);
     }
 
     private void loadAnimation() {
         SVGAParser svgaParser = SVGAParser.Companion.shareParser();
-//        String name = this.randomSample();
-        //asset jojo_audio.svga  cannot callback
-        String name = "mp3_to_long.svga";
+        String name = getIntent() != null ? getIntent().getStringExtra("asset") : null;
+        if (name == null || name.isEmpty() || name.contains("/") || name.contains("..")) {
+            name = "MerryChristmas.svga";
+        }
         Log.d("SVGA", "## name " + name);
-        svgaParser.setFrameSize(100, 100);
         svgaParser.decodeFromAssets(name, new SVGAParser.ParseCompletion() {
             @Override
             public void onComplete(@NotNull SVGAVideoEntity videoItem) {
@@ -58,7 +59,7 @@ public class AnimationFromAssetsActivity extends Activity {
 
             @Override
             public void onError() {
-                Log.e("zzzz", "onComplete: ");
+                Log.e("zzzz", "onError: ");
             }
 
         }, null);

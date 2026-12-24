@@ -24,121 +24,121 @@ class SVGAScaleInfo {
     }
 
     fun performScaleType(canvasWidth : Float, canvasHeight: Float, videoWidth : Float, videoHeight : Float, scaleType: ImageView.ScaleType) {
-        if (canvasWidth == 0.0f || canvasHeight == 0.0f || videoWidth == 0.0f || videoHeight == 0.0f) {
+        if ((canvasWidth == 0.0f) || (canvasHeight == 0.0f) || (videoWidth == 0.0f) || (videoHeight == 0.0f)) {
             return
         }
 
         resetVar()
-        val canW_vidW_f = (canvasWidth - videoWidth) / 2.0f
-        val canH_vidH_f = (canvasHeight - videoHeight) / 2.0f
+        val canWVidWF = (canvasWidth - videoWidth) / 2.0f
+        val canHVidHF = (canvasHeight - videoHeight) / 2.0f
 
         val videoRatio = videoWidth / videoHeight
         val canvasRatio = canvasWidth / canvasHeight
 
-        val canH_d_vidH = canvasHeight / videoHeight
-        val canW_d_vidW = canvasWidth / videoWidth
+        val canHDVidH = canvasHeight / videoHeight
+        val canWDVidW = canvasWidth / videoWidth
         
         when (scaleType) {
             ImageView.ScaleType.CENTER -> {
-                tranFx = canW_vidW_f
-                tranFy = canH_vidH_f
+                tranFx = canWVidWF
+                tranFy = canHVidHF
             }
             ImageView.ScaleType.CENTER_CROP -> {
                 if (videoRatio > canvasRatio) {
-                    ratio = canH_d_vidH
+                    ratio = canHDVidH
                     ratioX = false
-                    scaleFx = canH_d_vidH
-                    scaleFy = canH_d_vidH
-                    tranFx = (canvasWidth - videoWidth * (canH_d_vidH)) / 2.0f
+                    scaleFx = canHDVidH
+                    scaleFy = canHDVidH
+                    tranFx = (canvasWidth - videoWidth * (canHDVidH)) / 2.0f
                 }
                 else {
-                    ratio = canW_d_vidW
+                    ratio = canWDVidW
                     ratioX = true
-                    scaleFx = canW_d_vidW
-                    scaleFy = canW_d_vidW
-                    tranFy = (canvasHeight - videoHeight * (canW_d_vidW)) / 2.0f
+                    scaleFx = canWDVidW
+                    scaleFy = canWDVidW
+                    tranFy = (canvasHeight - videoHeight * (canWDVidW)) / 2.0f
                 }
             }
             ImageView.ScaleType.CENTER_INSIDE -> {
                 if (videoWidth < canvasWidth && videoHeight < canvasHeight) {
-                    tranFx = canW_vidW_f
-                    tranFy = canH_vidH_f
+                    tranFx = canWVidWF
+                    tranFy = canHVidHF
                 }
                 else {
                     if (videoRatio > canvasRatio) {
-                        ratio = canW_d_vidW
+                        ratio = canWDVidW
                         ratioX = true
-                        scaleFx = canW_d_vidW
-                        scaleFy = canW_d_vidW
-                        tranFy = (canvasHeight - videoHeight * (canW_d_vidW)) / 2.0f
+                        scaleFx = canWDVidW
+                        scaleFy = canWDVidW
+                        tranFy = (canvasHeight - videoHeight * (canWDVidW)) / 2.0f
                         
                     }
                     else {
-                        ratio = canH_d_vidH
+                        ratio = canHDVidH
                         ratioX = false
-                        scaleFx = canH_d_vidH
-                        scaleFy = canH_d_vidH
-                        tranFx = (canvasWidth - videoWidth * (canH_d_vidH)) / 2.0f
+                        scaleFx = canHDVidH
+                        scaleFy = canHDVidH
+                        tranFx = (canvasWidth - videoWidth * (canHDVidH)) / 2.0f
                     }
                 }
             }
             ImageView.ScaleType.FIT_CENTER -> {
                 if (videoRatio > canvasRatio) {
-                    ratio = canW_d_vidW
+                    ratio = canWDVidW
                     ratioX = true
-                    scaleFx = canW_d_vidW
-                    scaleFy = canW_d_vidW
-                    tranFy = (canvasHeight - videoHeight * (canW_d_vidW)) / 2.0f
+                    scaleFx = canWDVidW
+                    scaleFy = canWDVidW
+                    tranFy = (canvasHeight - videoHeight * (canWDVidW)) / 2.0f
                 }
                 else {
-                    ratio = canH_d_vidH
+                    ratio = canHDVidH
                     ratioX = false
-                    scaleFx = canH_d_vidH
-                    scaleFy = canH_d_vidH
-                    tranFx = (canvasWidth - videoWidth * (canH_d_vidH)) / 2.0f
+                    scaleFx = canHDVidH
+                    scaleFy = canHDVidH
+                    tranFx = (canvasWidth - videoWidth * (canHDVidH)) / 2.0f
                 }
             }
             ImageView.ScaleType.FIT_START -> {
                 if (videoRatio > canvasRatio) {
-                    ratio = canW_d_vidW
+                    ratio = canWDVidW
                     ratioX = true
-                    scaleFx = canW_d_vidW
-                    scaleFy = canW_d_vidW
+                    scaleFx = canWDVidW
+                    scaleFy = canWDVidW
                 }
                 else {
-                    ratio = canH_d_vidH
+                    ratio = canHDVidH
                     ratioX = false
-                    scaleFx = canH_d_vidH
-                    scaleFy = canH_d_vidH
+                    scaleFx = canHDVidH
+                    scaleFy = canHDVidH
                 }
             }
             ImageView.ScaleType.FIT_END -> {
                 if (videoRatio > canvasRatio) {
-                    ratio = canW_d_vidW
+                    ratio = canWDVidW
                     ratioX = true
-                    scaleFx = canW_d_vidW
-                    scaleFy = canW_d_vidW
-                    tranFy= canvasHeight - videoHeight * (canW_d_vidW)
+                    scaleFx = canWDVidW
+                    scaleFy = canWDVidW
+                    tranFy= canvasHeight - videoHeight * (canWDVidW)
                 }
                 else {
-                    ratio = canH_d_vidH
+                    ratio = canHDVidH
                     ratioX = false
-                    scaleFx = canH_d_vidH
-                    scaleFy = canH_d_vidH
-                    tranFx = canvasWidth - videoWidth * (canH_d_vidH)
+                    scaleFx = canHDVidH
+                    scaleFy = canHDVidH
+                    tranFx = canvasWidth - videoWidth * (canHDVidH)
                 }
             }
             ImageView.ScaleType.FIT_XY -> {
-                ratio = Math.max(canW_d_vidW, canH_d_vidH)
-                ratioX = canW_d_vidW > canH_d_vidH
-                scaleFx = canW_d_vidW
-                scaleFy = canH_d_vidH
+                ratio = maxOf(canWDVidW, canHDVidH)
+                ratioX = canWDVidW > canHDVidH
+                scaleFx = canWDVidW
+                scaleFy = canHDVidH
             }
             else -> {
-                ratio = canW_d_vidW
+                ratio = canWDVidW
                 ratioX = true
-                scaleFx = canW_d_vidW
-                scaleFy = canW_d_vidW
+                scaleFx = canWDVidW
+                scaleFy = canWDVidW
             }
         }
     }

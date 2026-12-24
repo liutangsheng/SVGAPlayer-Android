@@ -13,7 +13,7 @@ internal object BitmapSampleSizeCalculator {
         val (height: Int, width: Int) = options.run { outHeight to outWidth }
         var inSampleSize = 1
 
-        if (reqHeight <= 0 || reqWidth <= 0) {
+        if ((reqHeight <= 0) || (reqWidth <= 0)) {
             return inSampleSize
         }
         if (height > reqHeight || width > reqWidth) {

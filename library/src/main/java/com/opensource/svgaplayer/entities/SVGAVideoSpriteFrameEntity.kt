@@ -17,7 +17,7 @@ internal class SVGAVideoSpriteFrameEntity {
     var maskPath: SVGAPathEntity? = null
     var shapes: List<SVGAVideoShapeEntity> = listOf()
 
-    constructor(obj: JSONObject) {
+    internal constructor(obj: JSONObject, clipPathCache: MutableMap<String, SVGAPathEntity>? = null) {
         this.alpha = obj.optDouble("alpha", 0.0)
         obj.optJSONObject("layout")?.let {
             layout = SVGARect(it.optDouble("x", 0.0), it.optDouble("y", 0.0), it.optDouble("width", 0.0), it.optDouble("height", 0.0))
@@ -41,28 +41,30 @@ internal class SVGAVideoSpriteFrameEntity {
             arr[8] = 1.0.toFloat()
             transform.setValues(arr)
         }
-        obj.optString("clipPath")?.let { d ->
-            if (d.isNotEmpty()) {
-                maskPath = SVGAPathEntity(d)
-            }
+        val clipPath = obj.optString("clipPath")
+        if (clipPath.isNotEmpty()) {
+            maskPath = clipPathCache?.getOrPut(clipPath) { SVGAPathEntity(clipPath) } ?: SVGAPathEntity(clipPath)
         }
-        obj.optJSONArray("shapes")?.let {
+        obj.optJSONArray("shapes")?.let { shapesArray ->
             val mutableList: MutableList<SVGAVideoShapeEntity> = mutableListOf()
-            for (i in 0 until it.length()) {
-                it.optJSONObject(i)?.let {
-                    mutableList.add(SVGAVideoShapeEntity(it))
+            for (i in 0 until shapesArray.length()) {
+                shapesArray.optJSONObject(i)?.let { shapeObj ->
+                    mutableList.add(SVGAVideoShapeEntity(shapeObj))
                 }
             }
             shapes = mutableList.toList()
         }
     }
 
-    constructor(obj: FrameEntity) {
+    internal constructor(obj: FrameEntity, clipPathCache: MutableMap<String, SVGAPathEntity>? = null) {
         this.alpha = (obj.alpha ?: 0.0f).toDouble()
         obj.layout?.let {
-            this.layout = SVGARect((it.x ?: 0.0f).toDouble(), (it.y
-                    ?: 0.0f).toDouble(), (it.width ?: 0.0f).toDouble(), (it.height
-                    ?: 0.0f).toDouble())
+            this.layout = SVGARect(
+                (it.x ?: 0.0f).toDouble(),
+                (it.y ?: 0.0f).toDouble(),
+                (it.width ?: 0.0f).toDouble(),
+                (it.height ?: 0.0f).toDouble(),
+            )
         }
         obj.transform?.let {
             val arr = FloatArray(9)
@@ -83,8 +85,8 @@ internal class SVGAVideoSpriteFrameEntity {
             arr[8] = 1.0f
             transform.setValues(arr)
         }
-        obj.clipPath?.takeIf { it.isNotEmpty() }?.let {
-            maskPath = SVGAPathEntity(it)
+        obj.clipPath?.takeIf { it.isNotEmpty() }?.let { d ->
+            maskPath = clipPathCache?.getOrPut(d) { SVGAPathEntity(d) } ?: SVGAPathEntity(d)
         }
         this.shapes = obj.shapes.map {
             return@map SVGAVideoShapeEntity(it)
