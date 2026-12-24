@@ -53,7 +53,7 @@ mavenPublishing {
     publishToMavenCentral()
     signAllPublications()
 
-    coordinates("io.github.liutangsheng", "svgaplayer", "1.0.0")
+    coordinates("io.github.liutangsheng", "svgaplayer", "1.1.0")
 
     pom {
         name = "SVGAPlayer-Android"

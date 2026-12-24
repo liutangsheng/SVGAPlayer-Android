@@ -37,11 +37,11 @@ repositories {
 Then, add the dependency to your module's `build.gradle` (or `build.gradle.kts`):
 
 ```groovy
-implementation 'io.github.liutangsheng:svgaplayer:1.0.0'
+implementation 'io.github.liutangsheng:svgaplayer:1.1.0'
 ```
 
 ```kotlin
-implementation("io.github.liutangsheng:svgaplayer:1.0.0")
+implementation("io.github.liutangsheng:svgaplayer:1.1.0")
 ```
 
 ### Static Parser Support

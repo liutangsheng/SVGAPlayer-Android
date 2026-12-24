@@ -37,11 +37,11 @@ repositories {
 然后，在应用模块的 `build.gradle`（或 `build.gradle.kts`）中添加依赖：
 
 ```groovy
-implementation 'io.github.liutangsheng:svgaplayer:1.0.0'
+implementation 'io.github.liutangsheng:svgaplayer:1.1.0'
 ```
 
 ```kotlin
-implementation("io.github.liutangsheng:svgaplayer:1.0.0")
+implementation("io.github.liutangsheng:svgaplayer:1.1.0")
 ```
 
 ### Parser 单例支持
